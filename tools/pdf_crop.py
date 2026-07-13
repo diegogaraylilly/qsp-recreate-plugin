@@ -25,17 +25,17 @@ import fitz  # pymupdf
 def extract_region(
     pdf_path: str,
     page_num: int,
-    bbox: list[float],
-    output_png: str,
+    bbox: "list[float] | None" = None,
+    output_png: str | None = None,
     dpi: int = 150,
 ) -> str:
-    """Rasterize a bbox region from a PDF page to a PNG file.
+    """Rasterize a PDF page to PNG. Full page when bbox is None, else the bbox clip.
 
     Args:
         pdf_path:   Path to the PDF.
         page_num:   0-based page index.
-        bbox:       [x0, y0, x1, y1] in PDF user-space units (points).
-        output_png: Destination PNG file path (created or overwritten).
+        bbox:       [x0, y0, x1, y1] in PDF user-space units (points), or None for full page.
+        output_png: Destination PNG file path (created or overwritten). Required.
         dpi:        Render resolution. 150 is default; use 72 for tests.
 
     Returns:
@@ -43,9 +43,11 @@ def extract_region(
 
     Raises:
         FileNotFoundError: if pdf_path does not exist.
-        ValueError: if page_num is out of range.
+        ValueError: if page_num is out of range or output_png is None.
     """
     pdf_path = str(pdf_path)
+    if output_png is None:
+        raise ValueError("output_png is required")
     if not Path(pdf_path).exists():
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
 
@@ -56,11 +58,13 @@ def extract_region(
                 f"page_num={page_num} out of range for {len(doc)}-page PDF"
             )
         page = doc[page_num]
-        x0, y0, x1, y1 = bbox
-        clip = fitz.Rect(x0, y0, x1, y1)
         zoom = dpi / 72.0  # pymupdf's default is 72 dpi
         mat = fitz.Matrix(zoom, zoom)
-        pix = page.get_pixmap(matrix=mat, clip=clip)
+        if bbox is None:
+            pix = page.get_pixmap(matrix=mat)                       # FULL page
+        else:
+            x0, y0, x1, y1 = bbox
+            pix = page.get_pixmap(matrix=mat, clip=fitz.Rect(x0, y0, x1, y1))
         Path(output_png).parent.mkdir(parents=True, exist_ok=True)
         pix.save(output_png)
     finally:
@@ -76,17 +80,19 @@ def main() -> int:
     parser.add_argument("--pdf",    required=True, help="Path to PDF")
     parser.add_argument("--page",   required=True, type=int,
                         help="0-based page number")
-    parser.add_argument("--bbox",   required=True,
-                        help="Comma-separated x0,y0,x1,y1")
+    parser.add_argument("--bbox",   default=None,
+                        help="Comma-separated x0,y0,x1,y1 (omit for full page)")
     parser.add_argument("--output", required=True, help="Output PNG path")
     parser.add_argument("--dpi",    type=int, default=150,
                         help="Render DPI (default: 150)")
     args = parser.parse_args()
 
     try:
-        bbox = [float(v) for v in args.bbox.split(",")]
-        if len(bbox) != 4:
-            raise ValueError(f"bbox must have 4 values, got {len(bbox)}")
+        bbox = None
+        if args.bbox is not None:
+            bbox = [float(v) for v in args.bbox.split(",")]
+            if len(bbox) != 4:
+                raise ValueError(f"bbox must have 4 values, got {len(bbox)}")
         path = extract_region(args.pdf, args.page, bbox, args.output, args.dpi)
         print(json.dumps({"status": "ok", "path": path}))
         return 0

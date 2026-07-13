@@ -92,3 +92,34 @@ def test_cli_bad_pdf_returns_error_json(tmp_path):
     assert result.returncode == 1
     data = json.loads(result.stdout)
     assert data["status"] == "error"
+
+
+def test_full_page_render_when_bbox_none(tmp_path):
+    """A full-page render (bbox=None) produces a larger PNG than a small clip."""
+    import fitz
+    pdf = tmp_path / "t.pdf"
+    doc = fitz.open()
+    page = doc.new_page()  # default US-letter, 612x792 pt
+    page.insert_text((72, 72), "PAGE 0 with a dose-ranging figure legend")
+    doc.save(str(pdf))
+    doc.close()
+
+    full = tmp_path / "full.png"
+    extract_region(str(pdf), 0, bbox=None, output_png=str(full), dpi=72)
+    clip = tmp_path / "clip.png"
+    extract_region(str(pdf), 0, bbox=[0, 0, 100, 100], output_png=str(clip), dpi=72)
+
+    assert full.is_file() and clip.is_file()
+    assert full.stat().st_size > clip.stat().st_size > 0   # full page > 100x100 clip
+
+
+def test_missing_output_raises(tmp_path):
+    """Missing output_png raises ValueError."""
+    import fitz
+    pdf = tmp_path / "t.pdf"
+    doc = fitz.open()
+    doc.new_page()
+    doc.save(str(pdf))
+    doc.close()
+    with pytest.raises(ValueError):
+        extract_region(str(pdf), 0, bbox=None, output_png=None)
