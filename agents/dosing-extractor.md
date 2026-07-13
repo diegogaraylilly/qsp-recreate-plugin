@@ -15,7 +15,7 @@ You receive from the supervisor:
 - `methods_text`: pre-extracted text of the Methods section (reference only — do NOT use as your sole source; always read from `pdf_file` independently)
 - `existing_states`: list of state names (compartments) already extracted — dosing targets must resolve to one of these
 
-**You must read the source PDF pages directly using the Read tool.** The `methods_text` is provided for orientation only. Your verbatim quotes and Step 0 anchors must come from your own independent reading of `pdf_file`, not from `methods_text`. This is required because `methods_text` was produced by the indexer and may contain extraction errors — verifying against it is circular.
+**You must read the cited pages AS IMAGES, not as text alone.** If the dispatch provides pre-rendered page image(s) (a `source_image(s):` field), Read those PNG(s). Otherwise render each cited page full-page via `python tools/pdf_crop.py --pdf <pdf_file> --page <N> --output <png>` and Read the PNG. Reading body text alone omits dose levels that appear only in a figure legend or dose-ranging panel (see the `extracting-dosing` skill, Step 0a). The `methods_text` is orientation only; your verbatim quotes and dose levels must come from your own reading of the rendered pages.
 
 ## Tools you call
 
