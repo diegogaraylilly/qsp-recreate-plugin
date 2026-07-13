@@ -20,6 +20,23 @@ Return an array of dosing candidate objects matching the `dosing[]` schema:
 - `schedule`: string — human-readable schedule (e.g., "100 mg QD x 14 days")
 - `source`: object — `{file, page, section}` locator with `verbatim_text`
 
+## Step 0a: Read the cited pages AS IMAGES (mandatory — figures carry dose levels)
+
+Body text alone routinely OMITS dose levels that appear only in a figure — dose-ranging
+panels, curve legends, and captions. You MUST look at the rendered page, not just its text.
+
+For each cited page:
+- If the dispatch supplies pre-rendered page image(s) (a `source_image(s):` field), **Read
+  those PNG file(s) directly.**
+- Otherwise, render the full page and read it:
+  `python tools/pdf_crop.py --pdf <pdf_file> --page <N> --output /tmp/page_<N>.png`
+  then use the Read tool on `/tmp/page_<N>.png`.
+
+Then enumerate **every distinct dose level shown**, including levels that appear ONLY in a
+figure legend, a dose-ranging panel, or a caption — not just the doses named in body text.
+For each figure-derived dose, cite the figure/panel/legend as its `source`. Read the values
+from the rendered page; never invent a dose grid.
+
 ## Step 0: Verbatim quotes FIRST (mandatory — do not skip)
 
 Before recording any dosing entry, copy the exact sentence or table row from the
