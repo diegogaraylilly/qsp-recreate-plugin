@@ -1,0 +1,30 @@
+# Core schema & serialization
+pydantic>=2.5,<3
+pyyaml>=6.0
+
+# PDF parsing
+pymupdf>=1.23
+marker-pdf>=0.3
+
+# DOCX parsing (supplementary materials)
+python-docx>=1.1
+
+# XLSX parsing (supplementary materials)
+openpyxl>=3.1
+
+# Equation OCR (independent 2nd opinion)
+pix2tex>=0.1
+
+# LaTeX rendering
+matplotlib>=3.8
+pillow>=10.0
+
+# Image comparison
+scikit-image>=0.22
+
+# Symbolic & unit checking
+sympy>=1.12
+pint>=0.23
+
+# Topology diagram
+graphviz>=0.20

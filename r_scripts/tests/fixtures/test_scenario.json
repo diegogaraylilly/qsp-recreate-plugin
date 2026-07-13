@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {
+      "name": "anifrolumab_300mg_Q4W_IV",
+      "doses": {"amt": 300, "cmt": 1, "ii": 672, "addl": 3, "rate": -2},
+      "tgrid": {"start": 0, "end": 2688, "delta": 24}
+    }
+  ],
+  "outputs": ["ANF_conc"]
+}

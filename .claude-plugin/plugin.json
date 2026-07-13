@@ -1,0 +1,15 @@
+{
+  "name": "qsp-recreate",
+  "description": "Recreate QSP models from published papers using mrgsolve",
+  "version": "0.3.2",
+  "author": {
+    "name": "PKPD Scientist"
+  },
+  "license": "MIT",
+  "keywords": [
+    "qsp",
+    "pkpd",
+    "mrgsolve",
+    "modeling"
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "enabledPlugins": {
+    "qsp-recreate@qsp-recreate-local": true
+  }
+}

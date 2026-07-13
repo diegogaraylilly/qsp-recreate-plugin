@@ -1,0 +1,326 @@
+# qsp_priors.yaml — modality-keyed biological plausibility ranges.
+#
+# Source: published pharmacology and pharmacokinetics literature.
+# References cited inline per rule (explicit; not hidden behind generic names).
+#
+# MODALITY KEYING
+# ===============
+# Every rule carries a `modality` field (renamed from entity_type; field name
+# in code stays entity_type for backward compatibility — plausibility_gate.py
+# reads param.entity_type and matches it to rule.entity_type).
+#
+# Valid modalities (must match EntityType enum in schema.py):
+#   monoclonal_antibody  — IgG1/2/4, bispecific mAb, Fc-fusion, MW ~150 kDa
+#   small_molecule       — low-MW oral/IV drug, MW typically < 1 kDa
+#   peptide              — synthetic or biological peptide, MW ~0.5–10 kDa
+#   adc                  — antibody-drug conjugate; mAb scaffold + linker-payload
+#   endogenous_protein   — cytokine, receptor, hormone, biomarker (not the drug)
+#   cell_population      — cell count, density, or number state
+#   any                  — applies regardless of modality (Hill, Emax, etc.)
+#
+# Rules use entity_type (not modality) as the YAML key so plausibility_gate.py
+# requires no change.
+#
+# INDETERMINATE guarantee
+# =======================
+# A parameter with NO matching rule for its modality → INDETERMINATE, not PASS.
+# A silent PASS that looks like verification is the failure mode this prevents.
+#
+# ARITHMETIC NOTES (show your work per range)
+# ============================================
+# mAb CL: typical 0.003–0.006 L/hr (70 kg; Shah 2013). Range ×0.05–×8.
+# SM  CL: high-hepatic-extraction oral drug ~60–120 L/hr; low-extraction ~1 L/hr.
+#         Typical range [0.1, 200] L/hr covers both extremes.
+# Peptide CL: renal + proteolytic; ~10–500 mL/kg/min → [0.04, 12] L/hr (70 kg).
+# mAb Vc: plasma + limited interstitial ~3–5 L. Range [2, 8] L.
+# SM  Vc: lipophilic SM distributes widely; [1, 1000] L is non-exclusive.
+# Peptide Vc: ~plasma volume; [2, 20] L.
+# Kp mAb skin: [0.01, 0.1] (Shah 2013); floor 0.005; ceiling 0.5 (requires mechanism).
+# Kp SM skin: lipophilic drugs distribute widely; [0.01, 50] dimensionless
+#   (e.g. lipophilic SM Kp_skin > 10 is common; > 1000 is extreme).
+# Kp peptide: [0.005, 5]; intermediate between SM and mAb.
+
+version: "1.2"
+
+rules:
+
+  # ==========================================================================
+  # MONOCLONAL ANTIBODY — systemic PK
+  # Sources: Shah 2013 PMID:23547183; Dua 2015 PMID:25823916;
+  #          Dirks 2010 PMID:19834524; Meno-Tetang 2005 PMID:15968357
+  # ==========================================================================
+
+  - param_pattern: "(^|_)(CL|clearance_rate)(_|$)"
+    entity_type: monoclonal_antibody
+    lo: 3.0e-4    # L/hr  =  0.05 × typical 0.006 L/hr
+    hi: 0.05      # L/hr  =  8 × typical; above → t½ < 14 hr
+    units: "L/hr"
+    class: "mAb_PK"
+    flag_message: >
+      mAb central clearance CL={value} L/hr is outside [3e-4, 0.05] L/hr
+      (expected 0.003–0.006 L/hr for a 70 kg subject; Shah 2013). Values below
+      3e-4 imply t½ > 100 days; above 0.05 imply t½ < 14 hr. Both are
+      inconsistent with FcRn-recycled IgG unless target-mediated clearance is
+      explicitly modelled. Investigate the upstream structural cause before accepting.
+
+  - param_pattern: "(^|_)(ka|absorption_rate)(_|$)"
+    entity_type: monoclonal_antibody
+    lo: 1.0e-3    # 1/hr — Tmax ~700 hr (extreme slow SC)
+    hi: 0.15      # 1/hr — Tmax ~5 hr (upper end for SC mAb; Dirks 2010)
+    units: "1/hr"
+    class: "mAb_PK"
+    flag_message: >
+      mAb SC absorption rate ka={value} 1/hr is outside [0.001, 0.15] 1/hr
+      (expected 0.01–0.05 1/hr for SC IgG, Tmax 2–5 days; Dirks 2010).
+      ka > 0.15/hr implies Tmax < 5 hr — inconsistent with SC mAb.
+      Investigate the upstream structural cause before accepting.
+
+  - param_pattern: "(^|_)(Vc|V_central|Vcentral|volume_central)(_|$)"
+    entity_type: monoclonal_antibody
+    lo: 2.0       # L — plasma volume lower bound
+    hi: 8.0       # L — plasma + accessible interstitial upper bound
+    units: "L"
+    class: "mAb_PK"
+    flag_message: >
+      mAb central volume Vc={value} L is outside [2, 8] L (expected 3–5 L
+      for an IgG; Shah 2013). Vc > 8 L implies extensive tissue distribution
+      inconsistent with restricted transcapillary transport. Investigate the
+      upstream structural cause before accepting.
+
+  - param_pattern: "(partition|Kp)_(skin|Skin)"
+    entity_type: monoclonal_antibody
+    lo: 0.005     # dimensionless
+    hi: 0.5       # dimensionless — Kp > 0.5 requires active mechanism (Shah 2013)
+    units: "dimensionless"
+    class: "mAb_distribution"
+    flag_message: >
+      mAb skin partition coefficient Kp={value} is outside [0.005, 0.5]
+      (published range 0.01–0.1 for IgG via lymphatic delivery; Shah 2013,
+      MW ~150 kDa). Kp > 0.5 without an active transport mechanism is physically
+      implausible for a large protein. Values orders of magnitude above this
+      range signal a compensating error masking a structural PK bug. Investigate
+      the upstream structural cause before accepting.
+
+  - param_pattern: "(partition|Kp)_(LN|lymph)"
+    entity_type: monoclonal_antibody
+    lo: 0.05      # dimensionless
+    hi: 0.5       # dimensionless — Shah 2013 published range 0.1–0.3
+    units: "dimensionless"
+    class: "mAb_distribution"
+    flag_message: >
+      mAb lymph node partition coefficient Kp={value} is outside [0.05, 0.5]
+      (published range 0.1–0.3; Shah 2013). Kp > 0.5 requires documented
+      active lymphatic targeting. Values orders of magnitude above this range
+      signal a compensating error masking a structural PK bug. Investigate
+      the upstream structural cause before accepting.
+
+  # ==========================================================================
+  # SMALL MOLECULE — systemic PK
+  # Sources: Rowland & Tozer "Clinical Pharmacokinetics" 5th ed;
+  #          Toutain 2004 PMID:15180891; Obach 2008 PMID:18310187
+  # Ranges intentionally wide: SM spans lipophilic–hydrophilic extremes.
+  # ==========================================================================
+
+  - param_pattern: "(^|_)(CL|clearance_rate)(_|$)"
+    entity_type: small_molecule
+    lo: 0.005     # L/hr  — low-extraction compound, ~0.005 L/hr (70 kg)
+    hi: 250.0     # L/hr  — high-extraction lipophilic; hepatic CL ~ QH = 90 L/hr,
+                  #          renal adds ~7–12 L/hr; 250 = extreme upper (Rowland)
+    units: "L/hr"
+    class: "SM_PK"
+    flag_message: >
+      Small-molecule clearance CL={value} L/hr is outside [0.005, 250] L/hr.
+      Expected range: 0.01–100 L/hr for most orally dosed compounds. Values
+      < 0.005 L/hr imply t½ > 2000 hr (implausible without active accumulation
+      or covalent binding). Values > 250 L/hr exceed hepatic blood flow
+      × extraction ratio bounds. Check for units error (mL vs L) or a missing
+      denominator in a clearance expression. Investigate the upstream structural
+      cause before accepting.
+
+  - param_pattern: "(^|_)(ka|absorption_rate)(_|$)"
+    entity_type: small_molecule
+    lo: 0.01      # 1/hr — Tmax ~70 hr (extreme slow oral absorption)
+    hi: 10.0      # 1/hr — Tmax ~7 min (fast oral, e.g. liquid formulation)
+    units: "1/hr"
+    class: "SM_PK"
+    flag_message: >
+      Small-molecule absorption rate ka={value} 1/hr is outside [0.01, 10]
+      1/hr (expected 0.1–3 1/hr for most oral formulations; Toutain 2004).
+      ka < 0.01 implies Tmax > 70 hr — unusual for oral SM without
+      controlled-release justification. ka > 10 implies Tmax < 7 min —
+      consistent only with IV or very fast-dissolving formulation.
+      Investigate the upstream structural cause before accepting.
+
+  - param_pattern: "(^|_)(Vc|V_central|Vcentral|volume_central)(_|$)"
+    entity_type: small_molecule
+    lo: 1.0       # L — below plasma volume for highly protein-bound hydrophilic SM
+    hi: 1000.0    # L — lipophilic SM distributes into fat/tissues extensively
+    units: "L"
+    class: "SM_PK"
+    flag_message: >
+      Small-molecule central volume Vc={value} L is outside [1, 1000] L.
+      Hydrophilic compounds: Vc ~3–15 L (plasma + extracellular water).
+      Lipophilic compounds: Vc can exceed 100–1000 L. Values < 1 L or
+      > 1000 L are unusual and warrant checking for units error (mL vs L)
+      or a model structural issue. Investigate before accepting.
+
+  - param_pattern: "(partition|Kp)_(skin|Skin)"
+    entity_type: small_molecule
+    lo: 0.01      # dimensionless — very hydrophilic SM
+    hi: 500.0     # dimensionless — highly lipophilic SM accumulates in fat/skin
+    units: "dimensionless"
+    class: "SM_distribution"
+    flag_message: >
+      Small-molecule skin partition coefficient Kp={value} is outside
+      [0.01, 500]. Lipophilic compounds (logP > 3) commonly have Kp_skin
+      > 10. Values > 500 are extreme and warrant checking for units error
+      or a compensating PK error. Values < 0.01 are below typical
+      aqueous-tissue distribution. Investigate the upstream structural
+      cause before accepting.
+
+  # ==========================================================================
+  # PEPTIDE — systemic PK
+  # Sources: Werle 2006 PMID:17053885; Lau 2009 PMID:19413540;
+  #          typical GLP-1 agonist and insulin PK ranges
+  # MW range ~0.5–10 kDa; intermediate between SM and mAb
+  # ==========================================================================
+
+  - param_pattern: "(^|_)(CL|clearance_rate)(_|$)"
+    entity_type: peptide
+    lo: 0.01      # L/hr — very low for long-acting peptide analog (e.g. semaglutide)
+    hi: 12.0      # L/hr — ~170 mL/kg/min × 70 kg; renal + proteolytic upper bound
+    units: "L/hr"
+    class: "peptide_PK"
+    flag_message: >
+      Peptide clearance CL={value} L/hr is outside [0.01, 12] L/hr.
+      Most unmodified peptides are rapidly cleared (t½ min to hours).
+      Long-acting analogs (semaglutide, liraglutide) may have CL ~0.03–0.1
+      L/hr. Values > 12 L/hr exceed renal + proteolytic upper bounds.
+      Check for units error or a missing elimination route. Investigate
+      the upstream structural cause before accepting.
+
+  - param_pattern: "(^|_)(Vc|V_central|Vcentral|volume_central)(_|$)"
+    entity_type: peptide
+    lo: 2.0       # L — approximately plasma volume
+    hi: 20.0      # L — limited tissue distribution for most peptides
+    units: "L"
+    class: "peptide_PK"
+    flag_message: >
+      Peptide central volume Vc={value} L is outside [2, 20] L (expected
+      ~3–10 L for most therapeutic peptides; restricted transcapillary
+      transport similar to mAb but lower MW allows some interstitial access).
+      Vc > 20 L suggests unusually high tissue affinity — verify against
+      published PK or check for units error. Investigate the upstream
+      structural cause before accepting.
+
+  # ==========================================================================
+  # ADC — systemic PK
+  # Sources: Saber 2022 PMID:36163427; Khot 2018 PMID:29730774;
+  #          Nguyen 2019 PMID:30664073
+  # Scaffold behaves like mAb; payload releases into tissues after
+  # internalization. Two sub-entities: the ADC itself (mAb-like PK) and
+  # the released payload (small-molecule-like).  Rules here cover the
+  # intact ADC scaffold; payload rules match small_molecule entity type.
+  # ==========================================================================
+
+  - param_pattern: "(^|_)(CL|clearance_rate)(_|$)"
+    entity_type: adc
+    lo: 1.0e-4    # L/hr — slower than typical mAb due to reduced FcRn recycling
+    hi: 0.1       # L/hr — slightly wider than mAb (ADCs may have faster
+                  #         non-specific uptake + payload-driven toxicity clearance)
+    units: "L/hr"
+    class: "ADC_PK"
+    flag_message: >
+      ADC clearance CL={value} L/hr is outside [1e-4, 0.1] L/hr.
+      Intact ADC clearance resembles mAb (~0.003–0.01 L/hr) but may be
+      faster due to reduced FcRn recycling from modified Fc or DAR effects
+      (Saber 2022). Values outside this range warrant verification of
+      whether CL describes the intact ADC or a released payload component.
+      Investigate the upstream structural cause before accepting.
+
+  - param_pattern: "(^|_)(Vc|V_central|Vcentral|volume_central)(_|$)"
+    entity_type: adc
+    lo: 2.0       # L
+    hi: 10.0      # L — slightly wider than mAb; ADC tumour distribution
+    units: "L"
+    class: "ADC_PK"
+    flag_message: >
+      ADC central volume Vc={value} L is outside [2, 10] L (similar to
+      mAb; Khot 2018). Vc > 10 L for an intact ADC may indicate the model
+      is tracking a payload-release compartment rather than the ADC itself.
+      Investigate the upstream structural cause before accepting.
+
+  # ==========================================================================
+  # ENDOGENOUS PROTEIN / CYTOKINE kinetics
+  # Sources: BioNumbers; Arnaud 2002 PMID:12481400; Levy 1970 PMID:5309797
+  # ==========================================================================
+
+  - param_pattern: ".*(clear|k_clear|k_deg|kdeg|k_elim).*"
+    entity_type: endogenous_protein
+    lo: 0.001     # 1/hr — HL ~700 hr (extreme slow; long-lived plasma protein)
+    hi: 10.0      # 1/hr — HL ~4 min (extreme fast; short-lived cytokine burst)
+    units: "1/hr"
+    class: "endogenous_protein_kinetics"
+    flag_message: >
+      Endogenous protein clearance/degradation rate={value} 1/hr is outside
+      [0.001, 10] 1/hr. Expected range for small cytokines (IFNα, IL-2,
+      IL-6): 0.17–0.69 1/hr (plasma t½ 1–4 hr; Levy 1970). Values < 0.001
+      1/hr (t½ > 700 hr) usually indicate a missing clearance term or a
+      units error (1/day entered as 1/hr; divide by 24). Values > 10 1/hr
+      (t½ < 4 min) are physiologically implausible for a circulating protein.
+      Investigate the upstream structural cause before accepting.
+
+  # ==========================================================================
+  # CELL POPULATION kinetics
+  # Sources: Merad 2009 PMID:19176316; Grigorova 2011 PMID:21059924;
+  #          Ganusov 2018 PMID:26832600; Italiani 2014 PMID:25368618
+  # ==========================================================================
+
+  - param_pattern: ".*(clear|death|turnover|k_out|kout).*"
+    entity_type: cell_population
+    lo: 1.0e-4    # 1/hr — HL ~400 days (long-lived tissue-resident macrophage)
+    hi: 1.0       # 1/hr — HL ~0.7 hr (no viable cell population turns over faster)
+    units: "1/hr"
+    class: "cell_kinetics"
+    flag_message: >
+      Cell population clearance/death rate={value} 1/hr is outside [1e-4, 1.0]
+      1/hr. Expected ranges: lymphocyte LN transit 0.05–0.15/hr; activated
+      T/B cell death 0.01–0.1/hr; tissue-resident macrophage turnover
+      0.001–0.01/hr; keratinocyte cornification 0.002–0.006/hr. Values
+      < 1e-4/hr (t½ > 400 days) are implausible for cycling cell populations.
+      Values > 1/hr (t½ < 1 hr) imply turnover faster than most activation
+      timescales — check for units error (1/day vs 1/hr). Investigate the
+      upstream structural cause before accepting.
+
+  # ==========================================================================
+  # PHARMACODYNAMIC SHAPE PARAMETERS
+  # entity_type: any — applies regardless of modality
+  # Source: general PD modeling; no modality dependence
+  # ==========================================================================
+
+  - param_pattern: "(Emax|emax|E_max)"
+    entity_type: any
+    lo: 1.0
+    hi: 20.0
+    units: "dimensionless"
+    class: "hill_params"
+    flag_message: >
+      Emax={value} is outside [1, 20]. Most receptor-mediated responses
+      saturate at 2–5× baseline. Emax > 20 in a steady-state ODE usually
+      signals that the baseline production rate was set without accounting
+      for the full fold-change at saturation, creating an unphysiologically
+      large amplifier. Investigate the upstream structural cause before
+      accepting.
+
+  - param_pattern: "(Hill|hill|n_hill|gamma)(_coeff|_exp|_n)?$"
+    entity_type: any
+    lo: 0.5
+    hi: 4.0
+    units: "dimensionless"
+    class: "hill_params"
+    flag_message: >
+      Hill coefficient n={value} is outside [0.5, 4]. Cooperative binding
+      in vivo rarely exceeds n=4; values > 4 produce an ultra-steep switch
+      that is numerically fragile and biologically unjustified in most
+      steady-state ODE contexts. Investigate the upstream structural cause
+      before accepting.

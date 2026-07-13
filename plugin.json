@@ -1,0 +1,17 @@
+{
+  "name": "qsp-recreate",
+  "version": "0.3.2",
+  "description": "Recreate QSP models from published papers using mrgsolve",
+  "commands": [
+    "commands/qsp-recreate.md",
+    "commands/qsp-validate.md",
+    "commands/qsp-recreate-verify-pk.md",
+    "commands/qsp-recreate-verify-pd.md"
+  ],
+  "agents": [
+    "agents/*.md"
+  ],
+  "skills": [
+    "skills/*/SKILL.md"
+  ]
+}

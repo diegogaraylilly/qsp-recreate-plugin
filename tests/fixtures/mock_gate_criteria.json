@@ -1,0 +1,6 @@
+{
+  "gate_id": "pk_anifrolumab_iv",
+  "metric": "AAFE",
+  "threshold": 1.5,
+  "figures": ["Figure 2B"]
+}
