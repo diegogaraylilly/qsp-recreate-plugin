@@ -38,3 +38,11 @@ def test_row_count_mismatch_fail(tmp_path):
     p = _wb(tmp_path, [["name","value","units"],["k1","0.5","1/h"]])
     rc, out = _run(p, "--expected-rows", "9")
     assert rc == 1 and "count" in out.lower()
+
+def test_blank_interior_cell_fail(tmp_path):
+    wb = openpyxl.Workbook(); ws = wb.active
+    ws.append(["name","value","units"])
+    ws.append(["k2", None, "1/h"])
+    p = tmp_path / "s.xlsx"; wb.save(p)
+    rc, out = _run(str(p))
+    assert rc == 1 and "NOT_CLEAN" in out

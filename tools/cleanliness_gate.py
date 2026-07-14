@@ -12,17 +12,22 @@ def evaluate(path: str, sheet: str | None, expected_rows: int | None) -> list[st
     wb = openpyxl.load_workbook(path, data_only=True)
     ws = wb[sheet] if sheet else wb.active
     reasons = []
+
+    def add_reason(msg: str) -> None:
+        if msg not in reasons:
+            reasons.append(msg)
+
     if ws.merged_cells.ranges:
-        reasons.append(f"merged cells present ({len(ws.merged_cells.ranges)})")
+        add_reason(f"merged cells present ({len(ws.merged_cells.ranges)})")
     rows = []
     for row in ws.iter_rows(values_only=True):
         cells = [("" if c is None else str(c)) for c in row]
         if any("\n" in c for c in cells):
-            reasons.append("multi-line/continuation cell (newline in a cell)")
+            add_reason("multi-line/continuation cell (newline in a cell)")
         if any(c.strip() for c in cells):
             rows.append(cells)
     if not rows:
-        reasons.append("no data rows")
+        add_reason("no data rows")
         return reasons
     def width(cells):
         w = 0
@@ -32,11 +37,11 @@ def evaluate(path: str, sheet: str | None, expected_rows: int | None) -> list[st
         return w
     header_w = width(rows[0])
     for r in rows[1:]:
-        if width(r) != header_w:
-            reasons.append("ragged rows (a data row's filled-column count != header)")
-            break
+        blank_interior = any(not (r[i] if i < len(r) else "").strip() for i in range(header_w))
+        if blank_interior or width(r) != header_w:
+            add_reason("ragged/incomplete row (blank or extra cell vs header)")
     if expected_rows is not None and (len(rows) - 1) != expected_rows:
-        reasons.append(f"row-count mismatch: {len(rows)-1} data rows != expected {expected_rows} (possible silent truncation)")
+        add_reason(f"row-count mismatch: {len(rows)-1} data rows != expected {expected_rows} (possible silent truncation)")
     return reasons
 
 def main() -> int:
