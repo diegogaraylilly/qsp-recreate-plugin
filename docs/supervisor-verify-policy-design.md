@@ -79,4 +79,50 @@ A first prompt edit implementing this policy was drafted and adversarially revie
 xlsx_json + reconciling the frozen prompt's absolute rules + per-row verify-before-merge), NOT a prompt tweak —
 its own spec → plan → review → live-test cycle. Full review output: `tasks/w92dc5fcc.output`.
 
+## FINALIZED design (2026-07-14, post-review) — this section is the spec
+
+The two deterministic tools resolve the review's two biggest concerns: `xlsx_verify.py` is a PARSER (not an
+LLM), so its check is independent of the model's self-parse (kills the "single same-model verifier is weak"
+finding); and a deterministic cleanliness gate makes CLEAN/NOT-CLEAN a tool decision, not LLM judgment.
+
+**Policy:**
+- A region is **CLEAN** iff a new `tools/cleanliness_gate.py` PASSES it. **Only scalar-valued components are
+  CLEAN-eligible: parameters, states, observables (name/value/units).** **ODE equations, dosing, and any
+  figure-sourced value are ALWAYS NOT-CLEAN** (expert decision: equations are the highest-consequence,
+  most-interpretation-heavy field; xlsx_verify's value-in-row check is too weak for a long RHS string).
+- **CLEAN region:** self-parse the values **recording the source row per value**, then verify each
+  `(row, value)` deterministically with `xlsx_verify.py` and units with `unitcheck` — **before merge, per row**.
+  All PASS → merge. Any FAIL / ROW_MISSING / unverifiable → demote the region to NOT-CLEAN and fan out.
+- **NOT-CLEAN region:** the existing N=3 extractor fan-out + 2/3 consensus + round-trip verification (unchanged).
+
+**`tools/cleanliness_gate.py` (NEW, deterministic, unit-testable)** — input: the `.xlsx` file + sheet + the
+region's expected row count (from index.json consensus). Returns PASS only if: no merged cells in the region
+(openpyxl `ws.merged_cells.ranges`), the name/value/units columns are present and unambiguous, no blank
+value-or-units cell in any data row, no multi-line/continuation cell, and the parsed data-row count == the
+index.json consensus count for that region (catches silent truncation). Otherwise FAIL with reasons.
+
+**Prompt reconciliation (the frozen-core surgery — all must be consistent):**
+1. Zero-trust line 16 ("N=3 … no exceptions"): carve out the CLEAN self-parse+deterministic-verify exception explicitly.
+2. "Self-consistency: N=3 fan-out for ALL items" section (~380-391): scope to NOT-CLEAN regions.
+3. Stage 4 (parameters) + Stage 6 (observables) + the states path: add the CLEAN branch (cleanliness_gate →
+   self-parse+xlsx_verify+unitcheck before merge, else fan out). **Stage 3 (equations) is UNCHANGED — always fan out.**
+4. Retry section (~386-397): a CLEAN-path verify FAIL demotes to fan-out; it does NOT use the Reflexion ladder.
+5. Stage 1c cleanup: **preserve `xlsx_json`** (do not delete) whenever any region is CLEAN — the self-parse reads it.
+6. Stage 2: replace the LLM "classify CLEAN/NOT-CLEAN" judgment with running `cleanliness_gate.py` per region.
+
+**Components / task shape:** (T1) build `tools/cleanliness_gate.py` + tests [pure Python, TDD]; (T2) confirm/extend
+`xlsx_verify.py` (may need a `--sheet` arg — it currently reads only the active sheet) + tests; (T3) the supervisor
+prompt reconciliation (items 1-6) [prompt edit, no unit test]; then (T4) adversarial review of the whole change;
+(T5) EXPERT live-test (a real ~$12 `docs/<paper>` run) — read the diagnostic screen: CLEAN params/states/obs should
+show `xlsx_verify` PASS + merge; equations/dosing should still fan out.
+
+**Testing:** cleanliness_gate + xlsx_verify are deterministic Python → real unit tests (synthetic clean vs
+dirty sheets: merged cell, blank units, short row-count, continuation row each → NOT-CLEAN; a well-formed sheet
+→ CLEAN). The prompt change is validated only by the live run + adversarial review. gold-vs-gold is a harness
+reward invariant, unaffected (this is a plugin change).
+
+**Blocker to clear first:** the Stage-1b anti-injection linter false-positives on generic integers (confirmed:
+it flagged this policy's own edit via 1/2/3/6). Fix the linter's specific-value/cluster rule before the loop
+lints prompt edits live — independent of this build, but on the same critical path.
+
 See the TDA diagnostic-loop memory + `tda-harness/docs/superpowers/specs/2026-07-14-diagnostic-refinement-loop-design.md`.
