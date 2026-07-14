@@ -1,7 +1,7 @@
 """Verify parameter provenance claims against actual XLSX cell content.
 
 Usage:
-    python tools/xlsx_verify.py --file <path.xlsx> --claim <row>,<value> [--claim ...]
+    python tools/xlsx_verify.py --file <path.xlsx> --claim <row>,<value> [--claim ...] [--sheet <name>]
 
 Exit codes:
     0  — all claims PASS
@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 
-def _verify_claims(xlsx_path: str, claims: list[tuple[int, str]]) -> list[str]:
+def _verify_claims(xlsx_path: str, claims: list[tuple[int, str]], sheet: str | None = None) -> list[str]:
     """Verify each (row, value) claim against the xlsx file.
 
     Returns a list of result strings: 'PASS', 'FAIL', or 'ROW_MISSING'.
@@ -37,9 +37,17 @@ def _verify_claims(xlsx_path: str, claims: list[tuple[int, str]]) -> list[str]:
         print(f"ERROR: Cannot open {xlsx_path}: {e}", file=sys.stderr)
         sys.exit(2)
 
-    # Use the first sheet only (parameter tables are always in sheet 1 or the
+    # Default: the first/active sheet (parameter tables are always in sheet 1 or the
     # caller specifies the file path — multi-sheet disambiguation is out of scope).
-    ws = wb.active
+    # If --sheet is given, target that sheet by name instead.
+    if sheet:
+        try:
+            ws = wb[sheet]
+        except KeyError:
+            print(f"ERROR: Sheet not found: {sheet}", file=sys.stderr)
+            sys.exit(2)
+    else:
+        ws = wb.active
     max_row = ws.max_row
 
     results = []
@@ -68,6 +76,11 @@ def main() -> int:
         metavar="ROW,VALUE",
         help="A provenance claim as '<1-based-row>,<value-substring>'. Repeat for multiple claims.",
     )
+    parser.add_argument(
+        "--sheet",
+        default=None,
+        help="Name of the sheet to verify against. Defaults to the workbook's active sheet.",
+    )
     args = parser.parse_args()
 
     if not args.claims:
@@ -90,7 +103,7 @@ def main() -> int:
         print(f"ERROR: File not found: {args.file}", file=sys.stderr)
         return 2
 
-    results = _verify_claims(args.file, parsed)
+    results = _verify_claims(args.file, parsed, sheet=args.sheet)
 
     all_pass = True
     for (row_num, value), result in zip(parsed, results):

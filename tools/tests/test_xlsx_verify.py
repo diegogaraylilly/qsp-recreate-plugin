@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pytest
 
+PY = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/tda-harness/.venv/Scripts/python.exe"
+TOOL = str(Path(__file__).resolve().parents[2] / "tools" / "xlsx_verify.py")
+
 
 @pytest.fixture
 def sample_xlsx(tmp_path):
@@ -115,3 +118,15 @@ class TestXlsxVerify:
             cwd=PLUGIN_DIR,
         )
         assert result.returncode != 0
+
+
+def test_sheet_arg_targets_named_sheet(tmp_path):
+    """--sheet targets a non-active sheet; without it, the active sheet is used (unchanged default)."""
+    openpyxl = pytest.importorskip("openpyxl")
+    wb = openpyxl.Workbook(); wb.active.title = "first"; wb.active.append(["a", "1"])
+    ws2 = wb.create_sheet("second"); ws2.append(["k1", "0.5"])
+    p = tmp_path / "m.xlsx"; wb.save(p)
+    ok = subprocess.run([PY, TOOL, "--file", str(p), "--sheet", "second", "--claim", "1,0.5"], capture_output=True, text=True)
+    assert ok.returncode == 0 and "PASS" in ok.stdout
+    bad = subprocess.run([PY, TOOL, "--file", str(p), "--claim", "1,0.5"], capture_output=True, text=True)
+    assert bad.returncode == 1  # active sheet 'first' row 1 has no 0.5
