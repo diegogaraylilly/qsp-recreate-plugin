@@ -47,4 +47,36 @@ verifier flags a discrepancy) drops to the not-clean fan-out path for that conte
   dispatches. Adversarially review the supervisor edit before trusting it (it changes the core verification
   policy).
 
+## Adversarial review (2026-07-14) — the NAIVE form is broken; revised requirements
+
+A first prompt edit implementing this policy was drafted and adversarially reviewed (3 lenses, all
+`revise_before_proceeding`) BEFORE any live run. The edit was reverted. The review exposed that the naive
+"self-parse + round-trip-verify" cannot be done as a simple prompt tweak:
+
+1. **BLOCKER — the `round-trip-verifier` is PDF-only.** Its inputs are `pdf_file/page_num/bbox/source_text`;
+   every pipeline re-reads a PDF page or rasterizes a crop. It has NO XLSX/CSV/JSON path, the `Read` tool can't
+   parse binary `.xlsx`, and the parseable `xlsx_json` is DELETED at Stage 1c cleanup. So "round-trip-verify a
+   self-parsed spreadsheet value" is inoperable. **The right tool is `tools/xlsx_verify.py`** (verifies values
+   against actual XLSX cell content) — plus `symcheck.py`/`unitcheck.py` for ODE RHS. The policy must name
+   these, NOT the round-trip-verifier, for CLEAN structured regions; and `xlsx_json` must be PRESERVED through
+   the self-parse stages.
+2. **N=1 verify ≠ N=3 consensus.** The round-trip-verifier is a single same-model agent; N=3 exists precisely
+   to catch correlated same-model misreads (e.g. a 1/h-vs-1/day column). A single verify is weaker; state the
+   tradeoff honestly, or keep N≥2 for CLEAN numeric value+units.
+3. **CLEAN classification must be a deterministic TOOL, not LLM judgment** (line 17 forbids judgment calls a
+   rule can make; the LLM has a cost incentive to declare CLEAN). Build a `cleanliness_gate` over the xlsx_json
+   (merged cells, blank value/units cells, row-count == index.json consensus, multi-line/continuation cells).
+4. **Verify BEFORE merge** (line 416), **per-row** (the verifier is per-candidate, not per-region), with
+   **row-count reconciliation** vs index.json (self-parse of a big sheet can silently truncate at the token
+   limit — the exact silent-omission class chunking+N=3 was built to close).
+5. **Reconcile ALL the still-absolute text** the naive edit contradicted: zero-trust line 16 ("no exceptions"),
+   the "N=3 fan-out for ALL items" section (~399-416), and Stages 3/4/6 ("dispatch ALL regions … N=3") — and
+   WIRE the CLEAN/NOT-CLEAN branch into those stages (the naive edit left the Stage-2 classification unconsumed).
+6. **Dosing/figure = ALWAYS NOT-CLEAN**, categorically (drop the "commonly in figure legends" escape-hatch);
+   consider excluding ODE RHS from CLEAN (most interpretation-heavy field).
+
+**Implication:** this is a real multi-part build (a cleanliness gate + xlsx-verify wiring + preserving
+xlsx_json + reconciling the frozen prompt's absolute rules + per-row verify-before-merge), NOT a prompt tweak —
+its own spec → plan → review → live-test cycle. Full review output: `tasks/w92dc5fcc.output`.
+
 See the TDA diagnostic-loop memory + `tda-harness/docs/superpowers/specs/2026-07-14-diagnostic-refinement-loop-design.md`.
