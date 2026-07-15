@@ -66,4 +66,5 @@ OBSERVABLE_CANDIDATES:
 - Follow `qsp-provenance-discipline`: every observable must cite where it is defined.
 - Follow `qsp-gap-handling`: if an observable's expression is implicit, note it as a gap.
 - All symbols in `expr` must be from `existing_states` or `existing_params`.
+- **Name each observable exactly as the source names it.** A repeated-assignment / derived observable (e.g. a `Skin.Erythema` repeated assignment) keeps its source name (`Erythema`) **even when a state of the same name appears in `existing_states`** — states and observables are separate namespaces and are allowed to share a name. Do NOT append a disambiguating suffix such as `_calc`, `_obs`, `_calculated`, or `_derived`; that invents a name that is not in the source and will be rejected as spurious. If a source name genuinely cannot be used, register it as a gap rather than renaming it.
 - Max context: load only the relevant pages. Never load more than 8 pages.
