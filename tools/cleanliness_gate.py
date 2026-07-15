@@ -1,4 +1,6 @@
-"""Deterministic CLEAN/NOT-CLEAN gate for self-parsing a structured sheet.
+"""DEPRECATED (2026-07-15): built for the abandoned self-parse-CLEAN path. The plugin now ALWAYS fans out XLSX (never self-parses), so this gate is unused. Do NOT wire it back in. See docs/superpowers/specs/2026-07-15-xlsx-fanout-staged-pivot-design.md.
+
+Deterministic CLEAN/NOT-CLEAN gate for self-parsing a structured sheet.
 CLEAN (exit 0) only if the sheet is unambiguously, deterministically parseable; else NOT_CLEAN
 (exit 1) with reasons. Used by qsp-supervisor to decide the self-parse-then-verify path vs the
 N=3 fan-out. Conservative: any doubt -> NOT_CLEAN. Does NOT judge column semantics (that residual

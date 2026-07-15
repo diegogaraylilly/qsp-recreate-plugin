@@ -17,6 +17,11 @@ You receive from the supervisor:
 - `surrounding_text`: the text ±1 paragraph around the equation
 - `existing_states`: list of state names already extracted (for symbol resolution)
 - `existing_params`: list of param names already extracted (for symbol resolution)
+- `xlsx_region`: present ONLY for an XLSX-sourced region — a block { file, region_id, rows } as defined by the supervisor. `rows` is the list of raw row tuples for this region exactly as recorded in index.json. When present, the source is a spreadsheet: there is NO pdf_file/page_num/bbox and no rendered page to read; extract from `xlsx_region.rows`.
+
+## XLSX sources
+
+When `xlsx_region` is provided, extract your candidate(s) from `xlsx_region.rows` — do NOT attempt to read a binary .xlsx and do NOT expect a rendered PDF page/image. Apply the same extraction discipline (units, provenance, gap-handling) you would for a PDF table. Set `source.file` = `xlsx_region.file` and `source.row` = the row's identifier as given in the provided rows (its position or label within `xlsx_region.rows`). For an XLSX ODE region, take the `rhs` text directly from the provided rows — there is no pix2tex/crop step (those are PDF-only), so `pix2tex_latex` does not apply. NOTE: precise absolute-workbook row numbers and sheet identity are added in a later stage; for now cite the row exactly as provided.
 
 ## Tools you call
 
@@ -51,6 +56,8 @@ EQUATION_CANDIDATE:
   confidence: <high|med|low>
   notes: <any ambiguity or concern>
 ```
+
+For an XLSX-sourced ODE, `source` carries `file` + `row` (the row identifier as given) instead of `page`/`equation`.
 
 ## Constraints
 

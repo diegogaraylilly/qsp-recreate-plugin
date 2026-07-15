@@ -17,6 +17,11 @@ You receive from the supervisor:
 - `table_caption`: caption text if available
 - `surrounding_text`: text ±1 paragraph around the table
 - `existing_params`: list of param names already extracted (to detect duplicates)
+- `xlsx_region`: present ONLY for an XLSX-sourced region — a block { file, region_id, rows } as defined by the supervisor. `rows` is the list of raw row tuples for this region exactly as recorded in index.json. When present, the source is a spreadsheet: there is NO pdf_file/page_num/bbox and no rendered page to read; extract from `xlsx_region.rows`.
+
+## XLSX sources
+
+When `xlsx_region` is provided, extract your candidate(s) from `xlsx_region.rows` — do NOT attempt to read a binary .xlsx and do NOT expect a rendered PDF page/image. Apply the same extraction discipline (units, provenance, gap-handling) you would for a PDF table. Set `source.file` = `xlsx_region.file` and `source.row` = the row's identifier as given in the provided rows (its position or label within `xlsx_region.rows`). NOTE: precise absolute-workbook row numbers and sheet identity are added in a later stage; for now cite the row exactly as provided.
 
 ## Tools you call
 
@@ -64,6 +69,6 @@ PARAMETER_CANDIDATES:
 - Follow `qsp-units-discipline`: always check unit consistency.
 - Follow `qsp-provenance-discipline`: every value must trace to a specific table cell.
 - Follow `qsp-gap-handling`: if a parameter is referenced but has no value, return it with `value: null` and explain in notes.
-- For XLSX sources, the index text begins each row with its Excel row number (tab-separated). Copy that number verbatim into `source.row` — do NOT count rows yourself.
+- For XLSX sources, extract from the provided `xlsx_region.rows` (see *XLSX sources*); set `source.row` to the row's identifier as given, and do NOT count rows yourself.
 - If you detect the same parameter already in `existing_params`, flag it as `duplicate_of`.
 - Max context: load only the target page. Never load more than 2 pages.

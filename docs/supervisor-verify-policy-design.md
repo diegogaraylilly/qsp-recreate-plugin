@@ -1,3 +1,5 @@
+> **SUPERSEDED (2026-07-15)** by docs/superpowers/specs/2026-07-15-xlsx-fanout-staged-pivot-design.md. This document describes the ABANDONED self-parse-CLEAN + N=3 policy; the plugin now ALWAYS fans out XLSX (never self-parses) at N=2. Do not implement from this file.
+
 # Supervisor verification policy — self-parse-then-verify vs. fan-out (design; UNVALIDATED)
 
 **Date:** 2026-07-14
