@@ -66,7 +66,8 @@ Rules:
 
 Some models define repeated-assignment observables for the drug amount in each tissue
 compartment — per-compartment drug quantities such as `<Drug>_LN` and `<Drug>_Skin` (e.g.
-`Belimumab_LN`, `Belimumab_Skin`). Each is a partition:
+`Belimumab_LN`, `Belimumab_Skin`; also `Anifrolumab_LN`, `Anifrolumab_Skin`, `S95021_LN`,
+`S95021_Skin`). Each is a partition:
 `compartment quantity = central amount × tissue partition coefficient`. These are defined
 in the reference sheet (the mmc3 supplementary sheet) as repeated assignments, NOT as ODE
 states.
@@ -74,13 +75,58 @@ states.
 Rules:
 - **Extract every one of them.** They are legitimate observables — do NOT drop them because
   they look like intermediate/bookkeeping quantities, or because a state of a similar name
-  exists.
+  exists. `Anifrolumab_LN`/`Anifrolumab_Skin`/`S95021_LN`/`S95021_Skin` are frequently
+  MISSED — extract them whenever the sheet defines them.
 - **Keep the source name exactly** (`Belimumab_LN`, not renamed). Do NOT append a
   disambiguating suffix such as `_calc`, `_obs`, `_derived`, or `_partition` — that invents
   a name absent from the source and will be rejected (see the observable-extractor agent's
   name-fidelity constraint).
 - The `expr` is the partition product `<central_amount> * <partition_coefficient>`; the
   partition coefficient is a param sourced from the reference sheet.
+
+## Critical: EXCLUDE internal rate / flux quantities (they are NOT observables)
+
+An observable is a quantity the paper **reports or plots as a model output** — a figure
+y-axis, a stated endpoint, "the model predicts X". It is NOT every intermediate term the
+model computes to advance its ODEs.
+
+**Use the SEMANTIC test, not a bare name pattern.** Exclude a quantity ONLY when it is an
+internal building block that appears solely inside a derivative/rate expression and is never
+reported or plotted. A name pattern is a hint, not a verdict — always confirm the quantity is
+never a figure y-axis or a stated endpoint before dropping it.
+
+Do NOT emit as observables the internal reaction rates, fluxes, and
+apoptosis / proliferation / differentiation-rate quantities that appear only as
+right-hand-side building blocks of state derivatives. Unambiguous rate/flux exclusions —
+UNLESS the paper explicitly presents that specific quantity as a reported/plotted output:
+
+- names ending in `_rate`/`_Rate` or `_flux`/`_Flux` (match **case-insensitively** —
+  capitalized endings like `_Rate`/`_Flux` count)
+- `*_Apop_Rate`, `*_Diff_Rate`, `*_Recruit_Flux` (apoptosis / differentiation / recruitment terms)
+
+**`*_Total` is NOT a blanket exclusion.** Exclude only a population/bookkeeping RUNNING total —
+an internal running count that lives solely inside rate expressions (the `Cells_Total` case).
+**EXEMPT (i.e. EXTRACT) biomarker total-level outputs**, which are among the MOST commonly
+REPORTED outputs in receptor-occupancy / TMDD models: `R_total` (this skill's own canonical
+example — see below and the patterns file), total receptor / total target / total drug / total
+bound-complex, and `*_Bound_Total` names (e.g. an `IFNAR_Bound_Total`-style anifrolumab output).
+Excluding these by name would drop legitimate outputs — do NOT.
+
+**Concrete run-#4 false positives to exclude (the pattern to learn):**
+`KC_Basal_Apop_Rate`, `KC_Diff_Apop_Rate`, `KC_Basal_Diff_Rate`, `KC_Diff_Diff_Rate`,
+`Immune_Cell_Recruit_Flux`, and the population running total `Cells_Total`. Each is an internal
+ODE term, not a model output; emitting them dropped observable precision to 12/18 and pinned the
+faithfulness multiplier at 0.667. (Note `Cells_Total` — a running cell count — is the excluded
+`*_Total`; a reported `R_total`/`*_Bound_Total` biomarker is NOT.)
+
+**Test before emitting:** ask "does the paper plot this or name it as an endpoint?" If the
+only place the quantity appears is inside a derivative/rate expression, it is internal —
+register it (if needed) as a gap or simply omit it, but do NOT list it as an observable. If it
+is reported/plotted (as `R_total`, a `*_Bound_Total`, or any biomarker total is), EXTRACT it.
+
+**This exclusion does NOT override the partition-observable rule above** (nor the biomarker-total
+exemption). The `*_LN` / `*_Skin` drug-in-compartment quantities are reported partition outputs,
+not internal rates — keep extracting them.
 
 ## Critical: Unit conversion factors
 
@@ -105,6 +151,15 @@ confirm the label matches what the formula actually produces.
 - **Units label doesn't match formula.** If formula gives ug/mL, do not label it ug/L.
 - **Missing denominator.** Concentration = amount / volume — never omit the volume.
 - **Extracting figure labels as observables.** Only extract mathematically defined outputs.
+- **Emitting internal rate/flux terms as observables.** `_rate`/`_Rate`, `_flux`/`_Flux`
+  (case-insensitive), `*_Apop_Rate`, `*_Diff_Rate`, `*_Recruit_Flux`, and the population running
+  total `Cells_Total` are internal ODE terms, not model outputs — exclude them unless the paper
+  plots them. (See "EXCLUDE internal rate / flux quantities".)
+- **Over-excluding `*_Total`.** Do NOT drop a reported biomarker total (`R_total`, total
+  receptor/target/drug/bound-complex, `*_Bound_Total`). Only a population/bookkeeping RUNNING
+  total (`Cells_Total`) is internal — biomarker totals are legitimate, commonly-reported outputs.
+- **Dropping partition observables.** Do NOT lose `*_LN`/`*_Skin` drug quantities
+  (e.g. `Anifrolumab_LN`, `S95021_Skin`) — these ARE reported outputs.
 - **Hallucinated terms.** Every term in `expr` must have a verbatim source quote.
 
 See `details/observable-patterns.md` for common patterns.

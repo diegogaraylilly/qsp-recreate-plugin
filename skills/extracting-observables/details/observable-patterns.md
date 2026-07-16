@@ -25,9 +25,15 @@ Record per observable whether any input term (In(t), dose-rate forcing) is zero 
 - Unbound: `Cp_free = fu * A_central / V_central`
 
 ### Drug-in-compartment (partition) observables
-- Per-compartment drug quantity: `Belimumab_LN = Belimumab_Central * Kp_LN`, `Belimumab_Skin = Belimumab_Central * Kp_Skin`
+- Per-compartment drug quantity: `Belimumab_LN = Belimumab_Central * Kp_LN`, `Belimumab_Skin = Belimumab_Central * Kp_Skin` (same shape for `Anifrolumab_LN`/`Anifrolumab_Skin`, `S95021_LN`/`S95021_Skin`)
 - These are repeated assignments defined in the reference sheet (mmc3), where `Kp_*` is the tissue partition coefficient (a param sourced from the sheet).
-- **Do NOT drop them** and **do NOT rename them** (no `_calc`/`_partition`/`_derived` suffix) — keep the source name verbatim.
+- **Do NOT drop them** and **do NOT rename them** (no `_calc`/`_partition`/`_derived` suffix) — keep the source name verbatim. `Anifrolumab_LN`/`Anifrolumab_Skin`/`S95021_LN`/`S95021_Skin` are commonly missed — extract them when defined.
+
+### NOT observables — internal rate / flux terms (exclude)
+- Reaction rates, fluxes, and apoptosis/proliferation/differentiation-rate terms that appear only inside state derivatives are NOT observables.
+- **Semantic test, not a bare name:** exclude only when the quantity lives solely inside a derivative/rate expression and is never reported/plotted. Exclusion hints (unless the paper plots/reports that specific quantity): names ending `_rate`/`_Rate` or `_flux`/`_Flux` (case-insensitive), `*_Apop_Rate`, `*_Diff_Rate`, `*_Recruit_Flux`.
+- **`*_Total` is NOT a blanket exclusion.** Exclude only a population/bookkeeping RUNNING total (`Cells_Total`). A reported biomarker total — `R_total` (see "Receptor/biomarker levels" below), total receptor/target/drug/bound-complex, `*_Bound_Total` — IS a legitimate observable; extract it.
+- Run-#4 false positives to exclude: `KC_Basal_Apop_Rate`, `KC_Diff_Apop_Rate`, `KC_Basal_Diff_Rate`, `KC_Diff_Diff_Rate`, `Immune_Cell_Recruit_Flux`, and the running total `Cells_Total`.
 
 ### Receptor/biomarker levels
 - Total receptor: `R_total = R_free + DR` (units: nM or ug/L)
@@ -49,6 +55,10 @@ Look for:
 2. **"The model predicts..."** or **"Simulated X was compared to..."** statements
 3. **$TABLE or $CAPTURE** equivalent descriptions: "Plasma concentration was calculated as..."
 4. **Measured endpoints in clinical section:** "Primary endpoint was trough concentration..."
+
+Do NOT treat as an observable a quantity that appears ONLY inside a rate/derivative
+expression (an ODE RHS building block) and is never plotted or named as an endpoint — that
+is an internal rate/flux term (see "NOT observables" above), not a model output.
 
 ## Mapping to mrgsolve $CAPTURE
 

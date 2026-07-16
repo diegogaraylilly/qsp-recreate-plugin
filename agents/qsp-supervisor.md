@@ -361,7 +361,10 @@ before proceeding to Stage 7.
 ### Stage 7: Final validation
 1. Run pydantic validation: `python tools/schema.py --validate {output_dir}/model_artifact.yaml`
 2. Run full unit check: `python tools/unitcheck.py --artifact {output_dir}/model_artifact.yaml`
-3. **Run full symbol resolution — loop-closure gate (definition-effort based).** Run this
+3. **Run full static-consistency — loop-closure gate (definition-effort based).** The single
+   `--artifact` run now performs THREE static-consistency check classes over the assembled
+   YAML — (1) ODE symbol closure, (2) state/ODE bijection, and (3) initial-condition
+   completeness — and this gate acts on all three. Run this
    after the artifact is assembled, and again after every subsequent correction round (the
    Step 5 plausibility re-extractions and the qsp-reviewer loop below) before the artifact
    can be called final:
@@ -374,18 +377,54 @@ before proceeding to Stage 7.
    Compartment names are NOT auto-known — a bare `1/Skin` divisor stays UNRESOLVED until
    `Skin` is defined as a param, which is exactly the fix this gate forces.
 
+   The same run also cross-checks the assembled YAML for two structural properties (reading
+   only the artifact — never re-parsing source):
+   - **BIJECTION** — two HARD (gating) classes and one ADVISORY class.
+     HARD (gating): every ODE's LHS (`ode[].state`) must be a declared state, and no
+     state may own more than one ODE. Violations print one line each:
+     `BIJECTION_ORPHAN_ODE\t<ode_lhs>` (an ODE's LHS is not a declared state) and
+     `BIJECTION_DUP_ODE\t<state>` (a state has more than one ODE). These are
+     unambiguous errors and DO gate `ARTIFACT_OK`.
+     ADVISORY (non-gating): a declared state with NO ODE. QSP models legitimately
+     carry non-differential states — algebraic states (defined via `observables[]`)
+     and held-constant species — and the assembled artifact cannot reliably tell a
+     deliberately-constant state from a genuinely-missing ODE. Such a state prints
+     `BIJECTION_NO_ODE_ADVISORY\t<state>` and does NOT gate `ARTIFACT_OK`. A no-ODE
+     state whose name ALSO appears in `observables[].name` is algebraically defined
+     and is exempt from the advisory entirely (not even printed).
+   - **IC** — every declared state must carry an initial condition (`states[].initial`). Each
+     state missing one prints `IC_MISSING\t<state>`.
+   Alongside `UNRESOLVED_COUNT`, the run prints per-class count lines —
+   `BIJECTION_COUNT\t<n>` (the GATING count: orphan + dup only, NOT no-ODE),
+   `BIJECTION_NO_ODE_ADVISORY_COUNT\t<n>` (the separate advisory count, printed only
+   when there is at least one advisory no-ODE state), and `IC_MISSING_COUNT\t<n>`.
+
    **Read the exit code first — it selects which branch you are in:**
-   - **Exit 0**, printing `ARTIFACT_OK: all ODE symbols resolved` → every ODE symbol
-     resolves. Nothing further to define; proceed to step 4.
-   - **Exit 1** — one line per unresolved pair as `UNRESOLVED\t<symbol>\t<ode_state>`,
-     then a final `UNRESOLVED_COUNT\t<n>` → run the define-or-escalate loop below on each
-     distinct `<symbol>`. (The `--rhs/--states/--params` modes are unrelated and unchanged.)
-   - **Exit 2** — stderr prints `Error: ...` and there are **no** `UNRESOLVED` lines. This is
+   - **Exit 0**, printing `ARTIFACT_OK: all ODE symbols resolve, states/ODEs consistent, ICs
+     complete` → all GATING classes are clean (every ODE symbol resolves AND there is no
+     orphan/duplicate ODE AND every state has an IC). Exit 0 can still print
+     `BIJECTION_NO_ODE_ADVISORY` lines — those are advisory only and do NOT block. Nothing
+     further to define; surface any advisory no-ODE states as reviewer notes (below) and
+     proceed to step 4.
+   - **Exit 1** — the run emits any of these GATING violation lines (a class is clean when it
+     emits no gating lines and a `..._COUNT\t0`):
+       - `UNRESOLVED\t<symbol>\t<ode_state>` (+ `UNRESOLVED_COUNT\t<n>`),
+       - `BIJECTION_ORPHAN_ODE\t<ode_lhs>`, `BIJECTION_DUP_ODE\t<state>`
+         (+ `BIJECTION_COUNT\t<n>`, the gating count of orphan + dup only),
+       - `IC_MISSING\t<state>` (+ `IC_MISSING_COUNT\t<n>`).
+     Exit 1 fires if ANY GATING class has a violation. `BIJECTION_NO_ODE_ADVISORY\t<state>`
+     (+ `BIJECTION_NO_ODE_ADVISORY_COUNT\t<n>`) is NOT a gating violation and NEVER, by
+     itself, causes exit 1 — it is advisory and handled as a reviewer note, never via the
+     define-or-escalate loop. Run the define-or-escalate loop below on each distinct GATING
+     residual — first over each unresolved `<symbol>`, then over each `BIJECTION_ORPHAN_ODE` /
+     `BIJECTION_DUP_ODE` / `IC_MISSING` entry. (The `--rhs/--states/--params` modes are
+     unrelated and unchanged.)
+   - **Exit 2** — stderr prints `Error: ...` and there are **no** violation lines. This is
      a **TOOLING/LOAD failure** (unreadable/unparseable YAML, missing pyyaml, non-mapping
-     top level), NOT a symbol result. Do NOT treat exit 2 as "zero unresolved" and do NOT
-     try to dispatch the error text as a symbol. Fix the artifact/environment (repair the
+     top level), NOT a check result. Do NOT treat exit 2 as "all clean" and do NOT
+     try to dispatch the error text as a symbol/state. Fix the artifact/environment (repair the
      YAML, restore the file, fix the venv) and re-run symcheck; if it cannot be resolved,
-     escalate to the user. Only exit 1 produces a symbol list to act on.
+     escalate to the user. Only exit 1 produces a residual list to act on.
 
    **This gate does NOT require zero unresolved.** A faithful reproduction can legitimately
    leave a source-absent residual — e.g. an inherent `1/[Lymph Node]` divisor canonicalizes
@@ -393,12 +432,18 @@ before proceeding to Stage 7.
    such a model 1.0 (it penalizes only unresolved symbols BEYOND that inherent residual).
    Running `symcheck --artifact` on the reference/gold artifact itself returns exit 1 with a
    nonzero `UNRESOLVED_COUNT` for exactly this reason. So `ARTIFACT_OK` / exit 0 is the ideal
-   but is NOT the completion criterion. **The completion criterion is definition effort:** the
-   artifact is COMPLETE when every unresolved symbol is either (a) **defined from source**, or
-   (b) **confirmed source-absent and recorded as a documented gap** surfaced to the user. The
-   GOAL is to define every symbol that HAS a source definition — that is what clears the bulk
-   of a large unresolved set (the ~73 definable symbols of a 90-symbol failure) — NOT to force
-   the count to zero.
+   but is NOT the completion criterion. **The completion criterion is definition effort, and it
+   applies to the GATING classes (symbol closure, orphan/dup ODE, IC completeness) identically:**
+   the artifact is COMPLETE when `--artifact` returns `ARTIFACT_OK` (symbols resolve AND no
+   orphan/dup ODE AND ICs are complete), OR every GATING residual is either (a) **defined/repaired
+   from source**, or (b) **confirmed source-absent after a genuine re-extraction and recorded as a
+   documented gap** surfaced to the user. Advisory no-ODE states (`BIJECTION_NO_ODE_ADVISORY`) are
+   NOT gating residuals — they are surfaced as reviewer notes and never block completion. Do NOT
+   require a literal zero if a faithful model inherently leaves a documented residual — the same
+   principle that lets a source-absent `1/[Lymph Node]` divisor stand applies to a genuinely
+   source-absent IC. The GOAL is to define/repair every gating residual that HAS a source basis —
+   that is what clears the bulk of a large failure set (the ~73 definable symbols of a 90-symbol
+   failure) — NOT to force the count to zero.
 
    **On exit 1, run the define-or-escalate loop — never self-parse, always via the fan-out.**
    For EACH distinct unresolved `<symbol>` (up to a **hard cap of 2 define-attempts per
@@ -444,6 +489,51 @@ before proceeding to Stage 7.
    recorded as a gap (trigger 2). Record the final `UNRESOLVED_COUNT`, the list of symbols
    defined this round, and the list recorded as source-absent gaps. Do NOT claim completion on
    an unresolved symbol that was never dispatched to an extractor.
+
+   **On exit 1, ALSO run the SAME define-or-escalate loop on every GATING bijection residual
+   (`BIJECTION_ORPHAN_ODE`, `BIJECTION_DUP_ODE`) and every `IC_MISSING` residual — same hard
+   2-attempt cap per residual, same TERMINATING pattern, never self-parse, always via the
+   fan-out.** Do not invent a new loop; these classes reuse the mechanism above — only the
+   extractor and the "what to supply/repair" differ:
+   - **`BIJECTION_NO_ODE_ADVISORY\t<state>`** (a declared state has no ODE) is **ADVISORY —
+     do NOT run the define-or-escalate loop on it, do NOT dispatch an equation-extractor to
+     "supply the missing ODE", and do NOT block finalization on it.** A no-ODE state is
+     usually a legitimately non-differential state: an algebraic state (defined via an
+     `observables[]` expression — these are exempt and never even printed) or a held-constant
+     species. Instead, surface EACH advisory no-ODE state in `extraction_log.md` as a reviewer
+     note: "state `<state>` has no ODE — confirm it is algebraic/observable-defined or a
+     held-constant species (advisory, non-blocking)." `ARTIFACT_OK` does NOT require zero
+     no-ODE states. Only if a reviewer/scientist confirms the state genuinely SHOULD have an
+     ODE does it become an `equation-extractor` dispatch — never automatically from this line.
+   - **`BIJECTION_ORPHAN_ODE\t<ode_lhs>`** (an ODE's LHS is not a declared state): dispatch an
+     **equation-extractor** to re-read source and reconcile — either the ODE's `state` field was
+     mis-named (re-extract it to match the declared state name exactly) or the state was dropped
+     from `states[]` (re-extract the missing state so a declaration exists). Route the repair
+     through the fan-out; never hand-rename the LHS or hand-add the state yourself.
+   - **`BIJECTION_DUP_ODE\t<state>`** (a state has more than one ODE): dispatch an
+     **equation-extractor** to determine from source which single `dState/dt` is correct; keep
+     the confirmed ODE and drop the spurious duplicate via re-extraction, not by hand-editing.
+   - **`IC_MISSING\t<state>`** (a state has no initial condition): dispatch a
+     **parameter-extractor** (or **equation-extractor** if the IC is stated alongside the
+     equation set) via the N=2 fan-out to supply `states[].initial` (value + units) for
+     `<state>` from source. Merge, re-validate schema, re-run `--artifact`.
+   For EACH such GATING residual (orphan/dup/IC — NOT the advisory no-ODE line), apply the SAME
+   hard cap of **2 define/repair-attempts** and the SAME stop condition as symbol closure: if a
+   genuine re-extraction confirms the source has **no IC** for that state (or that an orphan LHS
+   is a faithful, source-backed quantity with no declarable state), record a documented gap
+   (trigger 2 — required field has no source) and **STOP retrying that residual — do NOT loop
+   forever.** Never self-define, never self-parse, never hand-edit an ODE/state/IC — every supply
+   or repair goes through the fan-out.
+
+   After each merge, re-run `python tools/symcheck.py --artifact {output_dir}/model_artifact.yaml`
+   and re-read the residual lists. The loop-closure gate is satisfied when `--artifact` returns
+   `ARTIFACT_OK`, OR every GATING residual (unresolved symbols, orphan/dup ODE, missing IC) is
+   either defined/repaired from source or recorded as a confirmed source-absent gap. Advisory
+   no-ODE states never block this gate — record them as reviewer notes only. Record the final
+   `UNRESOLVED_COUNT`, `BIJECTION_COUNT` (gating orphan+dup), `BIJECTION_NO_ODE_ADVISORY_COUNT`,
+   and `IC_MISSING_COUNT`, the items defined/repaired this round, and the items recorded as
+   source-absent gaps. Do NOT claim completion on any gating residual that was never dispatched
+   to an extractor.
 4. **Run structural gate** (Phase 1 artifact-only mode — no .cpp yet):
    Checks ODE term balance from the artifact's symbolic RHS expressions only.
    The full dxdt simulation gate (requiring the compiled .cpp) runs again in

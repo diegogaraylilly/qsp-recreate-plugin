@@ -13,9 +13,24 @@ Usage as CLI:
 Whole-artifact loop-closure gate:
     python -m tools.symcheck --artifact path/to/model_artifact.yaml
 
-The ``--artifact`` mode mirrors the reward gate's ``_count_unresolved`` exactly
-(same known-set + RHS canonicalization), so the plugin's own self-check agrees
-with how the artifact will be scored. See the ARTIFACT-MODE section below.
+The ``--artifact`` mode runs three static-consistency checks over the assembled
+YAML:
+  * symbol closure — mirrors the reward gate's ``_count_unresolved`` exactly
+    (same known-set + RHS canonicalization), so the plugin's self-check agrees
+    with how the artifact will be scored (UNRESOLVED / UNRESOLVED_COUNT).
+  * state<->ODE bijection — every ODE's LHS is a declared state (ORPHAN_ODE) and
+    no state owns more than one ODE (DUP_ODE) are HARD, gating errors. A declared
+    state with NO ODE is only ADVISORY (BIJECTION_NO_ODE_ADVISORY): QSP models
+    legitimately carry non-differential states (algebraic states defined via
+    observables[], and held-constant species), so a missing ODE is surfaced but
+    NEVER gates. States whose name also appears in ``observables[].name`` are
+    algebraically defined and are exempt from the advisory entirely.
+  * initial-condition completeness — every state has an ``initial`` (IC_MISSING).
+ARTIFACT_OK / exit 0 requires: symbol closure clean AND no ORPHAN_ODE AND no
+DUP_ODE AND ICs complete. Advisory no-ODE states do NOT affect the exit code.
+Any gating violation exits 1; a load error exits 2. Bijection + IC are gold-free
+correctness checks and are NOT part of the reward gate. See the ARTIFACT-MODE
+section below.
 """
 from __future__ import annotations
 
@@ -273,6 +288,104 @@ def check_artifact(artifact: dict) -> dict:
     }
 
 
+def check_bijection(artifact: dict) -> dict:
+    """State <-> ODE bijection check — reads ONLY the assembled artifact.
+
+    Names are compared under the same canon as the reward gate
+    (``_artifact_canon_name`` == ``canon_name``: whitespace/hyphen normalization,
+    no lowercasing). Two HARD (gating) violation classes and one ADVISORY class:
+
+      * orphan_ode  — per ODE whose LHS is not a declared state (file order).
+                      HARD: an ODE for an undeclared state is an unambiguous error.
+      * dup_ode     — distinct declared states owning more than one ODE.
+                      HARD: two ODEs for one state is an unambiguous error.
+      * no_ode_advisory — distinct declared states (file order) with zero ODEs,
+                      EXCLUDING states that are algebraically defined (name also in
+                      ``observables[].name``). ADVISORY only: QSP models legitimately
+                      have non-differential states — algebraic states (defined via an
+                      observable expression) and held-constant species. The assembled
+                      artifact cannot reliably distinguish a deliberately-constant
+                      state from a genuinely-missing ODE, so a no-ODE state is surfaced
+                      but does NOT gate ``ARTIFACT_OK``. States that appear in
+                      ``observables[].name`` are exempt from the advisory entirely.
+
+    Returns dict:
+      orphan_ode/dup_ode (list[str])          — the HARD, gating violations.
+      no_ode_advisory (list[str])             — non-observable states with no ODE.
+      count (int)                             — GATING count = len(orphan)+len(dup);
+                                                drives BIJECTION_COUNT and ``ok``.
+      advisory_count (int)                    — len(no_ode_advisory), reported separately.
+      ok (bool)                               — True iff no gating (orphan/dup) violation;
+                                                advisory no-ODE states do NOT affect it.
+    """
+    states = artifact.get("states", []) or []
+    odes = artifact.get("ode", []) or []
+    observables = artifact.get("observables", []) or []
+
+    # Algebraically-defined states: a name that also appears in observables[].name
+    # is defined by an observable expression, not an ODE — exempt from the advisory.
+    obs_names: set[str] = {
+        _artifact_canon_name(o.get("name")) for o in observables
+    }
+
+    # Declared state names, canon, de-duplicated but order-preserving.
+    state_names: list[str] = []
+    state_set: set[str] = set()
+    for s in states:
+        n = _artifact_canon_name(s.get("name"))
+        if n not in state_set:
+            state_set.add(n)
+            state_names.append(n)
+
+    # ODE LHS values (per ODE, file order) + occurrence counts.
+    ode_lhs = [_artifact_canon_name(o.get("state")) for o in odes]
+    lhs_counts: dict[str, int] = {}
+    for lhs in ode_lhs:
+        lhs_counts[lhs] = lhs_counts.get(lhs, 0) + 1
+
+    # No-ODE states, minus those exempted as algebraically defined (observables).
+    no_ode_advisory = [
+        n for n in state_names
+        if lhs_counts.get(n, 0) == 0 and n not in obs_names
+    ]
+    orphan_ode = [lhs for lhs in ode_lhs if lhs not in state_set]
+    dup_ode = [n for n in state_names if lhs_counts.get(n, 0) > 1]
+
+    gating_count = len(orphan_ode) + len(dup_ode)
+    return {
+        "no_ode_advisory": no_ode_advisory,
+        "orphan_ode": orphan_ode,
+        "dup_ode": dup_ode,
+        "count": gating_count,
+        "advisory_count": len(no_ode_advisory),
+        "ok": gating_count == 0,
+    }
+
+
+def check_ics(artifact: dict) -> dict:
+    """Initial-condition completeness — reads ONLY the assembled artifact.
+
+    The IC field is ``states[].initial`` (see tools/schema.py::State.initial).
+    A state is IC-complete iff it carries an ``initial`` key with a non-null
+    value. A zero IC (``initial: 0.0``) counts as PRESENT — this is a presence
+    test, not a truthiness test.
+
+    Returns dict: missing (list[str], distinct state names in file order),
+    count (int), ok (bool).
+    """
+    states = artifact.get("states", []) or []
+    missing: list[str] = []
+    seen: set[str] = set()
+    for s in states:
+        name = _artifact_canon_name(s.get("name"))
+        if name in seen:
+            continue
+        seen.add(name)
+        if s.get("initial") is None:  # absent key or explicit null -> missing
+            missing.append(name)
+    return {"missing": missing, "count": len(missing), "ok": len(missing) == 0}
+
+
 def _run_artifact_mode(path: str) -> int:
     """Load a model artifact YAML and print the loop-closure report per contract."""
     try:
@@ -306,12 +419,44 @@ def _run_artifact_mode(path: str) -> int:
         return 2
 
     result = check_artifact(artifact)
-    if result["ok"]:
-        print("ARTIFACT_OK: all ODE symbols resolved")
+    bij = check_bijection(artifact)
+    ic = check_ics(artifact)
+
+    def _print_advisory() -> None:
+        """Surface no-ODE advisory states (non-gating). Printed in BOTH branches so
+        an otherwise-clean artifact still reports its algebraic/constant states, but
+        only when there is at least one — a clean artifact with no such states emits
+        no BIJECTION line at all."""
+        if bij["no_ode_advisory"]:
+            for state in bij["no_ode_advisory"]:
+                print(f"BIJECTION_NO_ODE_ADVISORY\t{state}")
+            print(f"BIJECTION_NO_ODE_ADVISORY_COUNT\t{bij['advisory_count']}")
+
+    # ARTIFACT_OK requires the GATING classes clean: symbol closure, no orphan/dup
+    # ODE, ICs complete. Advisory no-ODE states never affect the exit code.
+    if result["ok"] and bij["ok"] and ic["ok"]:
+        print("ARTIFACT_OK: all ODE symbols resolve, states/ODEs consistent, ICs complete")
+        _print_advisory()
         return 0
+
+    # Symbol-closure lines first (UNCHANGED format/order).
     for sym, state in result["pairs"]:
         print(f"UNRESOLVED\t{sym}\t{state}")
+    # Bijection HARD (gating) lines, grouped by class.
+    for lhs in bij["orphan_ode"]:
+        print(f"BIJECTION_ORPHAN_ODE\t{lhs}")
+    for state in bij["dup_ode"]:
+        print(f"BIJECTION_DUP_ODE\t{state}")
+    # Bijection ADVISORY (non-gating) no-ODE lines.
+    _print_advisory()
+    # Initial-condition completeness lines.
+    for state in ic["missing"]:
+        print(f"IC_MISSING\t{state}")
+    # Per-class count lines. BIJECTION_COUNT is the GATING count (orphan + dup only);
+    # the advisory count is reported separately by _print_advisory above.
     print(f"UNRESOLVED_COUNT\t{result['count']}")
+    print(f"BIJECTION_COUNT\t{bij['count']}")
+    print(f"IC_MISSING_COUNT\t{ic['count']}")
     return 1
 
 
