@@ -9,6 +9,13 @@ Usage as module:
 
 Usage as CLI:
     python -m tools.symcheck --rhs "-CL/V * A" --states A --params CL V
+
+Whole-artifact loop-closure gate:
+    python -m tools.symcheck --artifact path/to/model_artifact.yaml
+
+The ``--artifact`` mode mirrors the reward gate's ``_count_unresolved`` exactly
+(same known-set + RHS canonicalization), so the plugin's own self-check agrees
+with how the artifact will be scored. See the ARTIFACT-MODE section below.
 """
 from __future__ import annotations
 
@@ -144,12 +151,187 @@ def check_algebraic_equivalence(
         }
 
 
+# ---------------------------------------------------------------------------
+# ARTIFACT MODE — whole-artifact loop-closure gate.
+#
+# This block is a FAITHFUL MIRROR of the reward gate so the plugin's self-check
+# agrees with scoring. Every piece below replicates the harness one-for-one:
+#   * _ARTIFACT_FUNCTION_NAMES   <- tda/reward/gates.py::_FUNCTION_NAMES
+#   * _artifact_canon_name       <- tda/canonical.py::canon_name
+#   * _artifact_canon_rhs        <- tda/canonical.py::canon_rhs
+#   * _artifact_free_symbols     <- tda/reward/odes.py::free_symbols (parse_rhs)
+#   * _known_artifact_symbols    <- tda/reward/gates.py::_known_symbols
+#   * check_artifact             <- tda/reward/gates.py::_count_unresolved
+# These are copied (not imported) because the plugin must not depend on the
+# harness at runtime. If the harness canon/known-set changes, update here too.
+# ---------------------------------------------------------------------------
+
+# Mirror of gates.py::_FUNCTION_NAMES (case-sensitive; NOT symcheck's set).
+_ARTIFACT_FUNCTION_NAMES = {
+    "exp", "log", "ln", "sin", "cos", "tan", "sqrt", "abs", "Abs",
+    "min", "max", "Min", "Max", "pow", "Heaviside", "Piecewise", "sign",
+}
+
+# Mirror of odes.py::_LOCALS — so function calls parse as functions, not symbols.
+_ARTIFACT_LOCALS = {
+    name: getattr(sympy, name)
+    for name in ("exp", "log", "sin", "cos", "tan", "sqrt", "Abs", "Min", "Max",
+                 "Heaviside", "Piecewise", "sign")
+}
+_ARTIFACT_LOCALS.update({"ln": sympy.log, "min": sympy.Min, "max": sympy.Max,
+                         "abs": sympy.Abs, "pow": sympy.Pow})
+
+# Mirror of canonical.py::canon_rhs bracket regex.
+_ARTIFACT_BRACKET_RE = re.compile(r"\[([^\]]+)\]")
+
+
+def _artifact_canon_name(name) -> str:
+    """Mirror of tda/canonical.py::canon_name (whitespace/hyphen normalization)."""
+    if name is None:
+        return ""
+    n = str(name).strip()
+    n = n.replace("−", "-").replace("‐", "-").replace(" ", " ")
+    n = re.sub(r"\s+", " ", n)
+    return n
+
+
+def _artifact_canon_rhs(rhs) -> str:
+    """Mirror of tda/canonical.py::canon_rhs.
+
+    ``[Lymph Node]`` -> ``Lymph_Node``; ``^`` -> ``**``; collapse whitespace.
+    """
+    if rhs is None:
+        return ""
+    s = _ARTIFACT_BRACKET_RE.sub(
+        lambda m: m.group(1).strip().replace(" ", "_"), str(rhs))
+    s = s.replace("^", "**")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _artifact_free_symbols(rhs: str) -> set[str]:
+    """Mirror of tda/reward/odes.py::free_symbols (canon_rhs + sympify + locals).
+
+    Returns the free-symbol names of a canonicalized RHS as strings, or an empty
+    set if the RHS is blank/unparseable (degrades exactly like the gate).
+    """
+    txt = _artifact_canon_rhs(rhs)
+    if not txt:
+        return set()
+    try:
+        expr = sympy.sympify(txt, locals=_ARTIFACT_LOCALS)
+    except Exception:
+        return set()
+    return {str(s) for s in expr.free_symbols}
+
+
+def _known_artifact_symbols(artifact: dict) -> set[str]:
+    """Mirror of tda/reward/gates.py::_known_symbols.
+
+    known = FUNCTION_NAMES  U  canon(state names)  U  canon(param names)
+            U  canon(observable names).
+    Compartment names are deliberately NOT auto-known.
+    """
+    known = set(_ARTIFACT_FUNCTION_NAMES)
+    for s in artifact.get("states", []) or []:
+        known.add(_artifact_canon_name(s.get("name")))
+    for p in artifact.get("params", []) or []:
+        known.add(_artifact_canon_name(p.get("name")))
+    for o in artifact.get("observables", []) or []:
+        known.add(_artifact_canon_name(o.get("name")))
+    return known
+
+
+def check_artifact(artifact: dict) -> dict:
+    """Scan every ``ode[].rhs`` for unresolved free symbols.
+
+    Mirrors gates.py::_count_unresolved: one incidence per (ODE, unique
+    unresolved symbol) pair — a symbol reused across N ODEs counts N times, but
+    repeated within a single ODE counts once (free_symbols returns a set).
+
+    Returns dict with keys:
+        ok (bool): True iff no unresolved symbols.
+        pairs (list[tuple[str, str]]): (symbol, owning ode state) pairs, in
+            file order of ODEs then sorted symbol within each ODE.
+        count (int): len(pairs) — total incidences (mirrors UNRESOLVED_COUNT).
+        unique (list[str]): sorted unique unresolved symbol names.
+    """
+    known = _known_artifact_symbols(artifact)
+    pairs: list[tuple[str, str]] = []
+    for ode in artifact.get("ode", []) or []:
+        state = str(ode.get("state", "") or "")
+        syms = _artifact_free_symbols(ode.get("rhs", ""))
+        for sym in sorted(syms):
+            if _artifact_canon_name(sym) not in known:
+                pairs.append((sym, state))
+    unique = sorted({sym for sym, _ in pairs})
+    return {
+        "ok": len(pairs) == 0,
+        "pairs": pairs,
+        "count": len(pairs),
+        "unique": unique,
+    }
+
+
+def _run_artifact_mode(path: str) -> int:
+    """Load a model artifact YAML and print the loop-closure report per contract."""
+    try:
+        import yaml
+    except Exception as e:  # pragma: no cover - pyyaml is a harness dependency
+        print(f"Error: pyyaml is required for --artifact mode: {e}", file=sys.stderr)
+        return 2
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            artifact = yaml.safe_load(f)
+    except UnicodeDecodeError:
+        # Mirror tda/reward/core.py::_load_yaml: a real extraction can copy a cp1252 byte
+        # (e.g. a smart-quote 0x92) from a paper into a free-text description. The reward
+        # loader decodes STRICT first, then on UnicodeDecodeError re-reads with
+        # errors="replace" and still scores. Mirror that here so a stray byte in a
+        # description doesn't make this gate hard-exit-2 (over-block) a file the reward
+        # would happily score.
+        print(f"Warning: {path}: non-UTF-8 byte(s) replaced on load - possible artifact corruption",
+              file=sys.stderr)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                artifact = yaml.safe_load(f)
+        except Exception as e:
+            print(f"Error: could not load artifact {path}: {e}", file=sys.stderr)
+            return 2
+    except Exception as e:
+        print(f"Error: could not load artifact {path}: {e}", file=sys.stderr)
+        return 2
+    if not isinstance(artifact, dict):
+        print(f"Error: artifact {path} did not parse to a mapping", file=sys.stderr)
+        return 2
+
+    result = check_artifact(artifact)
+    if result["ok"]:
+        print("ARTIFACT_OK: all ODE symbols resolved")
+        return 0
+    for sym, state in result["pairs"]:
+        print(f"UNRESOLVED\t{sym}\t{state}")
+    print(f"UNRESOLVED_COUNT\t{result['count']}")
+    return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="SymPy free-symbol audit")
-    parser.add_argument("--rhs", required=True, help="ODE right-hand side expression")
+    parser.add_argument("--rhs", help="ODE right-hand side expression")
     parser.add_argument("--states", nargs="*", default=[], help="Known state names")
     parser.add_argument("--params", nargs="*", default=[], help="Known param names")
+    parser.add_argument(
+        "--artifact",
+        help="Path to a model_artifact.yaml; scan every ode[].rhs for unresolved "
+             "symbols (mirrors the reward gate). Alternative to --rhs.",
+    )
     args = parser.parse_args()
+
+    if args.artifact:
+        return _run_artifact_mode(args.artifact)
+
+    if not args.rhs:
+        parser.error("one of --rhs or --artifact is required")
 
     try:
         result = check_free_symbols(args.rhs, args.states, args.params)

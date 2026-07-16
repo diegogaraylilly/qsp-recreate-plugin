@@ -62,6 +62,26 @@ Rules:
    amounts in compartment V_c. Correct implementable form: `(C + RC) / V_c`. Missing
    `/V_c` silently inflates every simulated concentration by V_c.
 
+## Critical: Do not drop drug-in-compartment (partition) observables
+
+Some models define repeated-assignment observables for the drug amount in each tissue
+compartment — per-compartment drug quantities such as `<Drug>_LN` and `<Drug>_Skin` (e.g.
+`Belimumab_LN`, `Belimumab_Skin`). Each is a partition:
+`compartment quantity = central amount × tissue partition coefficient`. These are defined
+in the reference sheet (the mmc3 supplementary sheet) as repeated assignments, NOT as ODE
+states.
+
+Rules:
+- **Extract every one of them.** They are legitimate observables — do NOT drop them because
+  they look like intermediate/bookkeeping quantities, or because a state of a similar name
+  exists.
+- **Keep the source name exactly** (`Belimumab_LN`, not renamed). Do NOT append a
+  disambiguating suffix such as `_calc`, `_obs`, `_derived`, or `_partition` — that invents
+  a name absent from the source and will be rejected (see the observable-extractor agent's
+  name-fidelity constraint).
+- The `expr` is the partition product `<central_amount> * <partition_coefficient>`; the
+  partition coefficient is a param sourced from the reference sheet.
+
 ## Critical: Unit conversion factors
 
 The #1 observable error is wrong conversion factors. Work out dimensional analysis explicitly:

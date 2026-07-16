@@ -24,6 +24,11 @@ Record per observable whether any input term (In(t), dose-rate forcing) is zero 
 - Peripheral: `Ct = A_peripheral / V_peripheral`
 - Unbound: `Cp_free = fu * A_central / V_central`
 
+### Drug-in-compartment (partition) observables
+- Per-compartment drug quantity: `Belimumab_LN = Belimumab_Central * Kp_LN`, `Belimumab_Skin = Belimumab_Central * Kp_Skin`
+- These are repeated assignments defined in the reference sheet (mmc3), where `Kp_*` is the tissue partition coefficient (a param sourced from the sheet).
+- **Do NOT drop them** and **do NOT rename them** (no `_calc`/`_partition`/`_derived` suffix) — keep the source name verbatim.
+
 ### Receptor/biomarker levels
 - Total receptor: `R_total = R_free + DR` (units: nM or ug/L)
 - Free receptor: `R_free` (directly a state, but may still be an observable if reported)

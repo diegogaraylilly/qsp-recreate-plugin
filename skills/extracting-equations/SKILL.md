@@ -34,6 +34,34 @@ Rules:
 
 
 
+## Critical: Completeness — every non-state symbol in the rhs is a required param
+
+When you list the free symbols of an rhs (step 5 of the procedure), every symbol that is
+NOT one of the system's states is a **parameter that must be defined** — you may not drop
+the term that uses it and you may not leave the symbol dangling. Flag each such symbol to
+the supervisor / parameter-extractor as a required param. Watch specifically for:
+
+- **(a) Compartment volumes used as divisors** — a `1/<Name>` factor or a `[<Name>]`
+  bracket (e.g. `1/[Lymph Node]`). The volume is a param: keep the divisor in the rhs and
+  record the volume symbol as a required param. Note that a bracketed divisor canonicalizes
+  to a single underscore-joined token — `1/[Lymph Node]` becomes the symbol `Lymph_Node` —
+  and the param that resolves it must be named for that canonical token (the parameter-extractor
+  handles the naming; see its rule (a)).
+- **(b) Non-state scalar constants** — master switches (`Activation_LN_master`,
+  `IFN_prod_master`), therapy on/off switches, steroid terms (`Steroid_*`), inhibition /
+  multiplier factors, and Hill terms (`Emax`, `EC50`, `Imax`, `IC50`). Each is a param.
+
+These are sourced from the paper's parameter / compartment reference sheet at their stated
+reference values (the parameter-extractor does the sourcing; never invent a value). Dropping
+such a term, or silently treating its symbol as noise, makes the ODE non-implementable. This
+is a completeness obligation, not a license to fabricate: a symbol an equation references must
+be resolved — but ONLY by re-extraction from source, or, if the source genuinely does not
+define it, by escalation to the user as a documented gap (supervisor trigger 2) per
+`qsp-gap-handling`. Never define it with an invented or "placeholder" value the source does
+not state.
+
+## Critical: Parenthesization
+
 Every compound expression MUST be explicitly parenthesized. No ambiguity allowed:
 - `(CL / V) * A` not `CL/V * A`
 - `(Emax * C) / (EC50 + C)` for Emax terms

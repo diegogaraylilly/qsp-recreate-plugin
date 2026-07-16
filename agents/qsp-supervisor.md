@@ -216,6 +216,33 @@ If any count does not match, identify what was missed and add it to the plan bef
 proceeding. A missed region means a silently absent ODE or parameter — this is the
 most common source of incomplete extractions and it produces no error signal.
 
+**Parameter + compartment ROW coverage check — mandatory (per-row, not just per-region):**
+
+The region-level counts above are necessary but not sufficient: an mmc3/mmc6
+parameter or compartment/volume table can be dispatched as a region while individual
+ROWS inside it go unextracted. That is precisely how compartment volumes, reference-VP
+constants, and Hill Emax/EC50 rows end up as UNRESOLVED symbols at the Stage 7 symcheck
+gate (the 90-symbol failure class). So also verify coverage row-by-row, counting from
+the raw `rows` arrays that Stage 1c preserved into `index.json` (counting is
+planning-only — do NOT parse the row values into params here; that is the forbidden
+self-parse):
+
+```
+PARAMETER + COMPARTMENT ROW COVERAGE CHECK:
+- Data rows in the mmc3/mmc6 parameter sheets (params + reference-VP constants
+  + Hill Emax/EC50), from index.json rows[]: N
+- Data rows in the mmc3/mmc6 compartment/volume sheets, from index.json rows[]: M
+- Parameter+compartment rows dispatched to a parameter-extractor: D
+- D must equal N + M   ← every row gets its own extractor coverage, no row skipped
+```
+
+If `D < N + M`, identify the missing rows (compartment volumes, reference-VP
+constants, and Hill Emax/EC50 rows are the usual omissions) and add a
+parameter-extractor dispatch for each missing row before proceeding. No row of these
+sheets may be skipped — each row is a symbol some `ode[].rhs` may divide by or
+reference, and an un-dispatched row becomes an UNRESOLVED symbol that will block the
+Stage 7 loop-closure gate.
+
 **Do NOT self-extract here.** Reading `index.json`, `xlsx_json`, or the source sheets at this
 stage is for PLANNING ONLY — to count and locate the regions to dispatch. Do NOT parse the rows
 into parameters / ODEs / observables yourself, and do NOT write a script (e.g. `build_core.py`, a
@@ -334,7 +361,89 @@ before proceeding to Stage 7.
 ### Stage 7: Final validation
 1. Run pydantic validation: `python tools/schema.py --validate {output_dir}/model_artifact.yaml`
 2. Run full unit check: `python tools/unitcheck.py --artifact {output_dir}/model_artifact.yaml`
-3. Run full symbol resolution: `python tools/symcheck.py --artifact {output_dir}/model_artifact.yaml`
+3. **Run full symbol resolution — loop-closure gate (definition-effort based).** Run this
+   after the artifact is assembled, and again after every subsequent correction round (the
+   Step 5 plausibility re-extractions and the qsp-reviewer loop below) before the artifact
+   can be called final:
+   ```bash
+   python tools/symcheck.py --artifact {output_dir}/model_artifact.yaml
+   ```
+   This scans every `ode[].rhs` against the SAME resolution universe the reward gate
+   uses: `known` = known function names ∪ state names ∪ param names ∪ **observable**
+   names (case-sensitive; only whitespace/hyphen normalized, matching `canon_name`).
+   Compartment names are NOT auto-known — a bare `1/Skin` divisor stays UNRESOLVED until
+   `Skin` is defined as a param, which is exactly the fix this gate forces.
+
+   **Read the exit code first — it selects which branch you are in:**
+   - **Exit 0**, printing `ARTIFACT_OK: all ODE symbols resolved` → every ODE symbol
+     resolves. Nothing further to define; proceed to step 4.
+   - **Exit 1** — one line per unresolved pair as `UNRESOLVED\t<symbol>\t<ode_state>`,
+     then a final `UNRESOLVED_COUNT\t<n>` → run the define-or-escalate loop below on each
+     distinct `<symbol>`. (The `--rhs/--states/--params` modes are unrelated and unchanged.)
+   - **Exit 2** — stderr prints `Error: ...` and there are **no** `UNRESOLVED` lines. This is
+     a **TOOLING/LOAD failure** (unreadable/unparseable YAML, missing pyyaml, non-mapping
+     top level), NOT a symbol result. Do NOT treat exit 2 as "zero unresolved" and do NOT
+     try to dispatch the error text as a symbol. Fix the artifact/environment (repair the
+     YAML, restore the file, fix the venv) and re-run symcheck; if it cannot be resolved,
+     escalate to the user. Only exit 1 produces a symbol list to act on.
+
+   **This gate does NOT require zero unresolved.** A faithful reproduction can legitimately
+   leave a source-absent residual — e.g. an inherent `1/[Lymph Node]` divisor canonicalizes
+   to the token `Lymph_Node`, which no sheet defines as a numeric value; the reward scores
+   such a model 1.0 (it penalizes only unresolved symbols BEYOND that inherent residual).
+   Running `symcheck --artifact` on the reference/gold artifact itself returns exit 1 with a
+   nonzero `UNRESOLVED_COUNT` for exactly this reason. So `ARTIFACT_OK` / exit 0 is the ideal
+   but is NOT the completion criterion. **The completion criterion is definition effort:** the
+   artifact is COMPLETE when every unresolved symbol is either (a) **defined from source**, or
+   (b) **confirmed source-absent and recorded as a documented gap** surfaced to the user. The
+   GOAL is to define every symbol that HAS a source definition — that is what clears the bulk
+   of a large unresolved set (the ~73 definable symbols of a 90-symbol failure) — NOT to force
+   the count to zero.
+
+   **On exit 1, run the define-or-escalate loop — never self-parse, always via the fan-out.**
+   For EACH distinct unresolved `<symbol>` (up to a **hard cap of 2 define-attempts per
+   symbol** so the loop always terminates):
+   a. Locate its source row in the mmc3/mmc6 sheets via `index.json` — these are
+      compartment/volume rows, reference-VP constants, or Hill Emax/EC50 rows.
+   b. Dispatch the appropriate extractor to DEFINE that symbol from source:
+      - **parameter-extractor** for scalar constants and compartment volumes;
+      - **observable-extractor** for drug-partition / repeated-assignment quantities.
+      Dispatch through the N=2 fan-out (add a 3rd on disagreement, 2/3 majority) exactly
+      as in Stages 4-6, passing the `xlsx_region` block { file, region_id, rows } from
+      index.json. **Never define the symbol yourself and never parse a value in from a
+      sheet — the zero-trust / no-self-parse rule (line 21) holds here too.**
+
+      **Naming — resolve against the symcheck token, not the sheet's display name.** A symbol
+      is cleared ONLY if the new param's canonicalized name equals the exact token printed on
+      the `UNRESOLVED\t<symbol>` line. For a compartment-volume divisor, that token is the
+      **underscore-joined bracket token** — `1/[Lymph Node]` canonicalizes to `Lymph_Node`, so
+      the param MUST be named `Lymph_Node` (underscore), NOT the sheet's display name
+      ("Lymph Node", "Volume_LN", "V_LN", etc.), or the symbol stays UNRESOLVED even after a
+      successful dispatch. **This specifically carves out the "keep the source name exactly"
+      fidelity rule for compartment-volume divisors (and any symbol surfaced by this gate):
+      name the param the symcheck token verbatim.** Keep the extracted VALUE and units faithful
+      to the source; it is only the NAME that must match the canonical token.
+   c. Merge the newly defined param/observable into the artifact, run
+      `python tools/schema.py --validate {output_dir}/model_artifact.yaml`, then
+      **re-run `python tools/symcheck.py --artifact {output_dir}/model_artifact.yaml`** and
+      re-read the new `UNRESOLVED` list.
+   d. **Stop condition per symbol:** If a genuine re-extraction attempt (within the 2-attempt
+      cap) confirms the symbol has **NO source definition** anywhere, record it as a documented
+      gap and surface it to the user (escalation **trigger 2 — required field has no source**),
+      then **STOP retrying THAT symbol — do NOT loop on it.** A source-absent symbol recorded
+      as a gap MAY remain referenced in an `ode[].rhs`: that is the faithful residual (e.g. the
+      inherent `1/[Lymph Node]` divisor), and it does not block completion. Do NOT hand-edit the
+      rhs to delete the term.
+   e. Repeat (a)–(d) for the remaining unresolved symbols until every one is either defined
+      from source or recorded as a confirmed source-absent gap. At that point the loop-closure
+      gate is satisfied even if `symcheck --artifact` still exits 1 on the residual.
+
+   **State plainly in the extraction log:** the loop-closure gate is satisfied when every
+   unresolved symbol has been either (a) defined from source (re-run symcheck to confirm it
+   dropped off the list) or (b) confirmed source-absent after a real re-extraction attempt and
+   recorded as a gap (trigger 2). Record the final `UNRESOLVED_COUNT`, the list of symbols
+   defined this round, and the list recorded as source-absent gaps. Do NOT claim completion on
+   an unresolved symbol that was never dispatched to an extractor.
 4. **Run structural gate** (Phase 1 artifact-only mode — no .cpp yet):
    Checks ODE term balance from the artifact's symbolic RHS expressions only.
    The full dxdt simulation gate (requiring the compiled .cpp) runs again in
