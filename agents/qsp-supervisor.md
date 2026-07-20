@@ -378,6 +378,24 @@ before proceeding to Stage 7.
     ```
     Record any newly-quarantined names in `extraction_log.md` (usually none — Stage 6
     already ran; this catches observables added by a correction round).
+2c. **Run the dispatch-completeness gate.** A whole extractor class can be
+    silently skipped (observed: the dosing-extractor produced 0 entries on one
+    Hurez run while the paper plainly states doses). This gate scans the RAW
+    input documents and fails if a section is empty while the source shows that
+    class's signal:
+    ```bash
+    python tools/dispatch_completeness.py --artifact {output_dir}/model_artifact.yaml --inputs-dir {docs_path}
+    ```
+    - **Exit 0** → proceed.
+    - **Exit 1** (prints `MISSING <class> ...`) → for each named class, dispatch
+      that extractor through the normal N=2 fan-out (exactly as in Stages 4-6),
+      merge, and re-run this gate. **At most ONE re-dispatch attempt per class.**
+      If the class is still empty after a genuine re-dispatch and the signal
+      persists, record a `gaps[]` entry ("source shows <class> but none
+      extracted") and surface it to the user (escalation trigger 2). Do NOT loop.
+    - **Exit 2** (indeterminate — no source text read) → note it in
+      `extraction_log.md` and proceed; do not treat as a failure.
+    Record the gate result and any re-dispatch in `extraction_log.md`.
 3. **Run full static-consistency — loop-closure gate (definition-effort based).** The single
    `--artifact` run now performs THREE static-consistency check classes over the assembled
    YAML — (1) ODE symbol closure, (2) state/ODE bijection, and (3) initial-condition
