@@ -341,6 +341,16 @@ Wait for `{output_dir}/characterization_proposals.yaml` from the consensus merge
    print(json.dumps(r))
    ```
    If `pass: false` → escalate (trigger 4). If `pass: None` → register a gap.
+4. **After all observables merged: run the observable over-generation guard.**
+   Rate/flux-named observables that are referenced by no ODE and no other observable
+   and are not plotted are internal intermediates the ODEs already inline — emitting
+   them collapses observable precision. Quarantine them into `gaps[]` (never delete):
+   ```bash
+   python tools/observable_guard.py --artifact {output_dir}/model_artifact.yaml --apply
+   ```
+   Record the quarantined names in `extraction_log.md`. A quarantined item is surfaced
+   as a gap for the reviewing scientist, who restores it to `observables` only if the
+   paper actually reports/plots that quantity.
 
 **After all three complete:**
 
@@ -361,6 +371,13 @@ before proceeding to Stage 7.
 ### Stage 7: Final validation
 1. Run pydantic validation: `python tools/schema.py --validate {output_dir}/model_artifact.yaml`
 2. Run full unit check: `python tools/unitcheck.py --artifact {output_dir}/model_artifact.yaml`
+2b. **Re-run the observable guard** (idempotent — catches any observables added by
+    a correction round since Stage 6):
+    ```bash
+    python tools/observable_guard.py --artifact {output_dir}/model_artifact.yaml --apply
+    ```
+    Record any newly-quarantined names in `extraction_log.md` (usually none — Stage 6
+    already ran; this catches observables added by a correction round).
 3. **Run full static-consistency — loop-closure gate (definition-effort based).** The single
    `--artifact` run now performs THREE static-consistency check classes over the assembled
    YAML — (1) ODE symbol closure, (2) state/ODE bijection, and (3) initial-condition
