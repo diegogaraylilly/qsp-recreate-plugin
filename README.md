@@ -1,166 +1,115 @@
-# qsp-recreate — Claude Code Plugin
+# qsp-recreate
 
-Recreate published QSP models in mrgsolve from paper PDFs.
+A Claude Code plugin that rebuilds a published QSP model from the paper it came in.
 
-## Changelog
+## What it does
 
-### 0.3.0 (2026-06-24)
+Quantitative Systems Pharmacology (QSP) models describe how a drug moves through the body and changes disease biology over time. They are usually a set of differential equations with dozens or hundreds of parameters, spread across a paper and its supplementary files.
 
-**Bug fixes**
-- pdf-indexer agent no longer accumulates all pages before writing — each page is written as a separate partial file immediately after CoVe verification, eliminating Write-tool timeouts on long papers.
+Recreating one of these models by hand is slow and error-prone. This plugin does the first, tedious pass for you. You point it at a paper and its supplements, and it returns the model as one structured file you can read, check, and simulate.
 
-**New tools**
-- `tools/merge_index_partials.py` — assembles per-page partial index files into a single per-agent index JSON; deletes partials and manifest on success, leaves them intact on failure so the agent can be rerun. Called by the supervisor (via Bash) after all 3 agents return for a file.
+It works as a small team of agents. Some read and index the documents. Others pull out the equations, parameters, dosing, and model outputs. A separate agent checks each value against the source before it is kept. The plugin never invents a number: anything it cannot find in the source is written down as a gap for you to fill.
 
-**Protocol change**
-- pdf-indexer now reports `MANIFEST_PATH` instead of `INDEX_PATH` in its return status.
-- Supervisor Step 1c runs `merge_index_partials.py` for each agent before starting 2/3 consensus.
-- Final `output/<paper>/` directory contains only the 3 per-agent index files plus `index.json` — all `_p001`, `_p002`, `_manifest` scaffolding is deleted on success.
+## What you give it, and what you get back
 
-**Tests**
-- 222 unit tests pass (up from 213 at 0.2.0).
+You give it a folder with the paper and its supplements. It reads PDF, DOCX, and XLSX files.
 
-### 0.2.0 (2026-06-23)
+You get back:
 
-**Bug fixes**
-- Model characterization (baseline intent + entity type) now runs after equation and parameter extraction (Stage 4.5), not before — so the characterizer sees the full artifact instead of an empty one.
-- Structural gate no longer references a non-existent `.cpp` in Phase 1; it runs in artifact-only (symbolic) mode during extraction and with the compiled model in Phase 2.
-- Added `pdf_crop.py` tool to rasterize PDF bbox regions; round-trip-verifier now produces the source crop before the SSIM comparison instead of referencing a non-existent file.
-- `qsp-reviewer` agent given `Write` tool access; verbatim source text is now persisted to `source.verbatim_text` on confirmed parameters.
-- N=3 self-consistency fan-out now runs **per-item before merge** rather than after all items in a stage are merged — prevents unpatched wrong values in the artifact.
-- SSIM demoted from hard gate (≥ 0.85) to diagnostic signal; verification gate is now symcheck + pix2tex agreement.
-- Debate tiebreaker no longer receives prior candidate values, fixing a contradiction with the Reflexion retry rule.
-- `Param.entity_evidence` field added to schema; model-characterizer evidence is no longer mixed into `variability_note`.
-- `mark_confirmed()` now only confirms items that were included in the original characterization proposals — prevents silent confirmation of states added after the scientist review.
-- Model-characterizer reads from `index.json` first (filtered to relevant sections) rather than loading entire PDFs; fitz fallback is capped at 5 pages at a time.
-- `characterize_model.py` CLI cleaned up: non-standard `--write`/`--validate`/`--confirm` subparsers removed; `--mode {write,validate,confirm}` is the sole interface.
+| File | What's in it |
+|------|--------------|
+| `model_artifact.yaml` | The model: states, parameters (with units and a source for each), equations, outputs, dosing, and a list of gaps |
+| `extraction_log.md` | A record of what was extracted, what failed a check, and what was left as a gap |
 
-**New tools**
-- `tools/pdf_crop.py` — rasterize a PDF page bbox region to PNG (used by round-trip-verifier before SSIM).
+Every value carries a pointer to where it came from in the source, so you can verify it.
 
-**Tests**
-- 213 unit tests pass (up from 97 at 0.1.0).
-- Added gate-blocking tests: fresh extraction blocks structural and plausibility gates until characterization is confirmed.
-- Added N=3 ordering contract test: verifies supervisor text encodes pre-merge fan-out.
+## Requirements
 
-### 0.1.0 (2026-06-17)
-
-Initial release.
-
-## Prerequisites
-
-- Python 3.10+
+- Python 3.10 or newer
 - Claude Code (latest)
-- System dependencies: none required for core operation; `tectonic` optional for fallback LaTeX rendering
+- No other system tools are required to run the core pipeline. `tectonic` is optional and only used as a fallback for rendering complex equations.
 
-## Installation
+On the first run, the plugin downloads two models it uses to read PDFs and equations (about 3 GB total): Marker (PDF parsing) and pix2tex (equation OCR). Make sure you have the disk space and a network connection the first time.
+
+## Install
 
 ```bash
-# Clone the repository
 git clone <repo-url>
 cd qsp-recreate-plugin
-
-# Install Python dependencies
 pip install -r requirements.txt
-
-# Install the plugin into Claude Code
 claude plugin install ./
 ```
 
-## First-Run Note
+## Run it
 
-On first invocation, the following model weights are downloaded automatically (~3 GB total):
-
-| Component | Size | Cache location |
-|-----------|------|----------------|
-| Marker (PDF parser) | ~2.2 GB | `~/.cache/torch/hub/` |
-| pix2tex (equation OCR) | ~800 MB | `~/.cache/pix2tex/` |
-
-Ensure sufficient disk space and network access for the initial download.
-
-## Usage
-
-From any project directory containing paper PDFs in `./docs/`:
+Put the paper and its supplements in a folder, then run the command from your project:
 
 ```bash
-# Using the slash command
+# Default: reads from ./docs/
 claude "/qsp-recreate"
 
-# With a custom docs path
+# Or point it at a specific paper folder
 claude "/qsp-recreate ./papers/smith-2024/"
-
-# Or via natural language
-claude "I've uploaded the paper and supplementary materials, please recreate the QSP model."
 ```
 
-## What It Produces
+You can also just ask in plain language: "I've uploaded the paper and its supplements, please recreate the QSP model."
 
-| File | Description |
-|------|-------------|
-| `model_artifact.yaml` | Structured QSP model: states, parameters (with units and provenance), ODEs, observables, dosing, and a gap register |
-| `extraction_log.md` | Audit trail: what was extracted, what was rejected by round-trip verification, what was escalated |
+Give each paper its own folder (for example `docs/smith-2024/`). The plugin uses the folder name to organize its output and to keep papers separate.
 
-## Pipeline Overview
+## How it works
 
 ```
-PDF files → pdf-indexer → index.json
-                ↓
-        qsp-supervisor dispatches:
-            equation-extractor
-            parameter-extractor
-            dosing-extractor
-            observable-extractor
-                ↓
-        round-trip-verifier (on every extraction)
-                ↓
-        model_artifact.yaml + extraction_log.md
+paper + supplements
+        │
+        ▼
+   pdf-indexer          finds where the equations, tables, and figures are
+        │
+        ▼
+   qsp-supervisor       hands each region to a specialist:
+        ├── equation-extractor
+        ├── parameter-extractor
+        ├── dosing-extractor
+        └── observable-extractor
+        │
+        ▼
+   verifier             checks each extracted value against the source
+        │
+        ▼
+   model_artifact.yaml + extraction_log.md
 ```
+
+Two ideas keep the output honest:
+
+1. **Nothing is trusted until it's checked.** A value enters the model only after independent agents agree on it and a check against the source passes.
+2. **Missing is better than made up.** If a value isn't in the source, it becomes a gap, not a guess.
 
 ## Troubleshooting
 
-### Marker/pix2tex weights not downloaded
-
-If you see errors about missing model files, run manually:
+**PDF or equation models didn't download.** Run them by hand:
 
 ```bash
 python -c "from marker.models import load_all_models; load_all_models()"
 python -c "from pix2tex.cli import LatexOCR; LatexOCR()"
 ```
 
-### Missing system dependencies for tectonic (optional)
+**`pymupdf` won't install.** On Debian/Ubuntu, install the system library first: `sudo apt install libmupdf-dev`, then `pip install pymupdf`.
 
-Tectonic is only needed if matplotlib mathtext fails on complex LaTeX. Install via:
+**`tectonic` (optional).** Only needed if equation rendering fails. Install with `sudo apt install tectonic` (Debian/Ubuntu) or `brew install tectonic` (macOS), or skip it — the plugin falls back on its own.
 
-```bash
-# Ubuntu/Debian
-sudo apt install tectonic
+**Claude Code doesn't see the plugin.** Run `claude plugin install ./` from inside the `qsp-recreate-plugin/` folder, then check with `claude plugin list`.
 
-# macOS
-brew install tectonic
+## Changelog
 
-# Or skip — the plugin falls back gracefully
-```
+### 0.3.0 (2026-06-24)
+- The PDF indexer writes each page as it finishes instead of holding them all in memory, which fixes timeouts on long papers.
+- Added `tools/merge_index_partials.py` to assemble those per-page files into one index.
+- 222 unit tests pass.
 
-### pymupdf installation issues
+### 0.2.0 (2026-06-23)
+- Model characterization now runs after the equations and parameters are extracted, so it sees the full model.
+- Structural checks run in symbolic mode during extraction and against the compiled model later.
+- Equation verification no longer fails on image-similarity (SSIM) alone; it relies on symbolic resolution plus OCR agreement, with low SSIM flagged for a manual look.
+- 213 unit tests pass.
 
-If `pymupdf` fails to install, ensure you have the system libraries:
-
-```bash
-# Ubuntu/Debian
-sudo apt install libmupdf-dev
-
-# Or use the pure-Python fallback
-pip install pymupdf
-```
-
-### SSIM scores and equation verification
-
-SSIM is now a **diagnostic signal only** — it is recorded in the extraction log but never causes a FAIL on its own. The verification gate is: symbolic resolution (symcheck) AND pix2tex OCR agreement. A note is added to the suggestion field if SSIM < 0.70, flagging the equation for manual spot-check. No action is required for moderate SSIM scores.
-
-### Plugin not recognized by Claude Code
-
-Ensure you ran `claude plugin install ./` from inside the `qsp-recreate-plugin/` directory. Verify with:
-
-```bash
-claude plugin list
-```
+### 0.1.0 (2026-06-17)
+- First release.
