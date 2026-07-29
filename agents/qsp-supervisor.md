@@ -411,6 +411,35 @@ before proceeding to Stage 7.
     - **Exit 2** (indeterminate — no source text read) → note it in
       `extraction_log.md` and proceed; do not treat as a failure.
     Record the gate result and any re-dispatch in `extraction_log.md`.
+2d. **Run text-anchored value verification.** This is the only deterministic check
+    that a value matches the source it claims to come from. The
+    `round-trip-verifier` agent covers PDF-sourced candidates only, so every
+    spreadsheet-sourced value — on Hurez, all 287 parameters — otherwise gets no
+    value-level verification at all.
+    ```bash
+    python tools/text_verify.py --artifact {output_dir}/model_artifact.yaml \
+        --inputs-dir {docs_path}
+    ```
+    It runs two independent checks per value, and the split matters: comparing a
+    value to its own `verbatim_text` proves nothing, since the same extractor wrote
+    both. So it checks (1) does the quote actually occur in the source file, and
+    (2) does the value agree with the number inside its own quote.
+    - **Exit 0** → no value contradicts its own evidence. Proceed.
+    - **Exit 1** (prints `MISMATCH <section> <name> ...`) → a value disagrees with
+      its own quote. Re-extract each named item through the N=2 fan-out exactly as
+      in Stages 4-6. Never edit the value yourself.
+    - **Exit 2** → could not read the artifact or no readable source files.
+    Record the counts in `extraction_log.md`. Three verdicts are reported but do
+    NOT gate, and each means something specific:
+    - `CONVERTED` — the value differs from its quote by a unit conversion (dosing
+      quoted in mg, stored in nmol). Not a pass: the conversion factor is what
+      still needs checking, and this tool has no molecular weight.
+    - `NAME_UNVERIFIED` — the value and units are in the source but the name is
+      not, usually a synthesized disambiguator (`_150mg`, `_monkey`).
+    - `UNLOCATED` — the quote was not found. On the Hurez gold most of these are
+      `verbatim_text` holding extractor commentary ("pre-dose drug/complex state,
+      IC=0") rather than a source quote, so there was never anything to locate.
+      Add `--strict` to gate on these once extractors quote consistently.
 3. **Run full static-consistency — loop-closure gate (definition-effort based).** The single
    `--artifact` run now performs THREE static-consistency check classes over the assembled
    YAML — (1) ODE symbol closure, (2) state/ODE bijection, and (3) initial-condition
