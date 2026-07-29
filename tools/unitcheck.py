@@ -25,6 +25,47 @@ ureg = pint.UnitRegistry()
 ureg.define("unitless = []")
 
 
+class _UnparseableUnits(Exception):
+    """A symbol's declared units could not be parsed, so nothing can be checked.
+
+    Raised rather than substituting `dimensionless`, which would silently pass.
+    """
+
+
+def _split_top_level_terms(expr: str) -> list[str]:
+    """Split a sum into its addends at paren depth 0, keeping each sign.
+
+    `check_artifact_units` used to hand the WHOLE rhs to pint as one expression.
+    A genuine mismatch (`ug/h - nmol/h`) then raised inside the evaluation and was
+    swallowed by a bare except, surfacing as "could not evaluate units (parse
+    error)" -- indistinguishable from unparseable syntax. Splitting first means
+    each addend is checked on its own and a real mismatch is reported as one.
+    """
+    terms, buf, depth = [], [], 0
+    i = 0
+    while i < len(expr):
+        c = expr[i]
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        if depth == 0 and c in "+-" and buf:
+            prev = next((p for p in reversed("".join(buf).rstrip()) if not p.isspace()), "")
+            # not a sign: an operator or an exponent marker precedes it
+            if prev not in "*/^(+-," and not (prev.lower() == "e" and len(buf) > 1):
+                terms.append("".join(buf).strip())
+                buf = []
+                if c == "-":
+                    buf.append("-")
+                i += 1
+                continue
+        buf.append(c)
+        i += 1
+    if "".join(buf).strip():
+        terms.append("".join(buf).strip())
+    return [t for t in terms if t and t not in "+-"]
+
+
 def _parse_unit(unit_str: str) -> pint.Unit:
     """Parse a unit string into a pint Unit, handling common QSP conventions."""
     unit_str = unit_str.strip()
@@ -46,11 +87,20 @@ def _evaluate_term_units(
     # Build substitution: each param/state -> 1.0 * its units
     local_ns = {"__builtins__": {}}
 
+    unparseable: list[str] = []
     for name, unit_str in param_units.items():
         try:
             local_ns[name] = 1.0 * _parse_unit(unit_str)
         except Exception:
-            local_ns[name] = 1.0 * ureg.dimensionless
+            # Do NOT fall back to dimensionless. A dimensionless stand-in is a
+            # wildcard: it multiplies cleanly into any term and can manufacture a
+            # PASS for an expression whose units were never actually checked.
+            # Refusing to guess turns a silent false pass into a visible
+            # "could not evaluate", which is the honest outcome.
+            unparseable.append(f"{name}={unit_str!r}")
+            local_ns[name] = None
+    if unparseable:
+        raise _UnparseableUnits(", ".join(sorted(unparseable)))
 
     # Replace ** with pow-safe version, handle implicit multiplication
     safe_expr = expr.strip()
@@ -87,7 +137,16 @@ def check_ode_units(
     Returns:
         Dict with: pass (bool), expected_units (str), errors (list).
     """
-    expected = _parse_unit(state_units) / _parse_unit(time_units)
+    # Guarded: a real artifact carries units pint cannot parse at all. The Hurez
+    # gold has `cells/LNs+Spleen`, where pint reads the `+` as addition and raises
+    # TypeError. Unguarded, that crashed the whole run before a single ODE was
+    # checked -- so the target units get the same indeterminate treatment as an
+    # unparseable param unit, rather than taking the process down.
+    try:
+        expected = _parse_unit(state_units) / _parse_unit(time_units)
+    except Exception as e:
+        raise _UnparseableUnits(
+            f"{state_name} target units {state_units!r}/{time_units!r}: {e}") from e
     expected_str = f"{state_units}/{time_units}"
     errors = []
 
@@ -157,26 +216,41 @@ def check_artifact_units(artifact_data: dict, time_units: str = "h") -> dict:
     results = []
     all_pass = True
 
+    indeterminate = 0
     for ode_entry in artifact_data.get("ode", []):
         state_name = ode_entry["state"]
         rhs = ode_entry["rhs"]
         s_units = state_units_map.get(state_name, "dimensionless")
 
-        # Treat entire RHS as one term for evaluation
-        result = check_ode_units(
-            state_name=state_name,
-            state_units=s_units,
-            rhs_terms=[{"expr": rhs}],
-            param_units=all_units,
-            time_units=time_units,
-        )
+        # One addend at a time. Handing the whole summed rhs to pint conflated a
+        # real dimensional mismatch with a parse failure (see
+        # _split_top_level_terms).
+        terms = [{"expr": t} for t in _split_top_level_terms(rhs)] or [{"expr": rhs}]
+        try:
+            result = check_ode_units(
+                state_name=state_name,
+                state_units=s_units,
+                rhs_terms=terms,
+                param_units=all_units,
+                time_units=time_units,
+            )
+        except _UnparseableUnits as e:
+            # A symbol's units could not be parsed, so this ODE was not checked.
+            # Report it as INDETERMINATE rather than either a pass (which would
+            # claim a check that never happened) or a failure (which would be a
+            # false alarm about the equation).
+            result = {"pass": None, "state": state_name,
+                      "expected_units": f"{s_units}/{time_units}",
+                      "errors": [{"term": rhs, "error": f"unparseable units: {e}"}]}
+            indeterminate += 1
         results.append(result)
-        if not result["pass"]:
+        if result["pass"] is False:
             all_pass = False
 
     return {
         "pass": all_pass,
         "checked": len(results),
+        "indeterminate": indeterminate,
         "results": results,
     }
 
@@ -405,17 +479,67 @@ def check_observable_units(artifact_data: dict, time_units: str = "h") -> dict:
     return {"pass": all_pass, "checked": len(results), "results": results}
 
 
+def _run_artifact_mode(path: str, time_units: str) -> int:
+    """`--artifact` mode.
+
+    The supervisor has called `unitcheck.py --artifact ...` at Stage 4 and Stage 7
+    since this file was written, and both calls died on argparse: `--artifact` did
+    not exist and the four single-ODE flags were all required. So the whole-artifact
+    dimensional check -- `check_artifact_units`, which was sitting here unreachable
+    -- has never once run, and because the supervisor branches on neither call's
+    exit code, a hard crash read as "check performed".
+
+    Exit 0 clean (or clean-but-indeterminate), 1 on a real dimensional mismatch,
+    2 on a load failure -- matching build_check.py/symcheck.py's convention.
+    """
+    try:
+        import yaml
+        with open(path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        if not isinstance(data, dict):
+            raise ValueError("artifact did not parse to a mapping")
+    except Exception as e:
+        print(f"Error: could not load {path}: {e}", file=sys.stderr)
+        return 2
+
+    res = check_artifact_units(data, time_units=time_units)
+    bad = [r for r in res["results"] if r["pass"] is False]
+    ind = [r for r in res["results"] if r["pass"] is None]
+
+    print(f"CHECKED\t{res['checked']}")
+    print(f"INDETERMINATE\t{len(ind)}")
+    print(f"MISMATCH\t{len(bad)}")
+    for r in bad:
+        for err in r["errors"]:
+            print(f"UNITS_MISMATCH\t{r['state']}\t{err.get('term','')[:70]}\t{err.get('error','')}")
+    for r in ind:
+        print(f"UNITS_INDETERMINATE\t{r['state']}\t{r['errors'][0].get('error','')[:100]}")
+    print("UNITCHECK_OK" if not bad else f"UNITCHECK_FAIL\t{len(bad)} ODE(s)")
+    return 0 if not bad else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pint dimensional analysis for ODEs")
-    parser.add_argument("--state", required=True, help="State variable name")
-    parser.add_argument("--state-units", required=True, help="State units (e.g., ug)")
-    parser.add_argument("--rhs-term", required=True, nargs="+", help="RHS term expression(s)")
+    parser.add_argument("--artifact", help="Check every ODE in a model_artifact.yaml")
+    parser.add_argument("--state", help="State variable name (single-ODE mode)")
+    parser.add_argument("--state-units", help="State units, e.g. ug (single-ODE mode)")
+    parser.add_argument("--rhs-term", nargs="+", help="RHS term expression(s) (single-ODE mode)")
     parser.add_argument(
-        "--param-units", required=True, nargs="+",
+        "--param-units", nargs="+",
         help="Param units as NAME=UNIT pairs (e.g., CL=L/h V=L)",
     )
     parser.add_argument("--time-units", default="h", help="Time units (default: h)")
     args = parser.parse_args()
+
+    if args.artifact:
+        return _run_artifact_mode(args.artifact, args.time_units)
+
+    missing = [f"--{n.replace('_', '-')}" for n in
+               ("state", "state_units", "rhs_term", "param_units") if not getattr(args, n)]
+    if missing:
+        print(f"Error: single-ODE mode requires {', '.join(missing)}; "
+              f"or use --artifact <model_artifact.yaml>", file=sys.stderr)
+        return 2
 
     # Parse param-units
     param_units = {}

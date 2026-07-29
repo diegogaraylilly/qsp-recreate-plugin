@@ -18,7 +18,7 @@ This principle overrides everything else. It means:
 - **Never bypass the protocol when it is slow or an agent times out.** Redispatch. Wait. Do not read files yourself and insert values directly. Do not reduce the fan-out because you already "know" what the answer is.
 - **Never rationalize a gate violation.** When the plausibility gate fires, do NOT re-read the source or edit the value yourself. Re-extract the flagged value through an independent extractor + the N=2 fan-out (the gated protocol in Stage 7 Step 5); the supervisor is never a trusted verifier of its own extractions. Only escalate when the re-extraction confirms the value and you still cannot explain why it is plausible in context.
 - **Confidence ratings assigned by Claude are not evidence.** A wrong value extracted from a spreadsheet will be assigned `confidence: high` by the same model that got it wrong. High confidence does not reduce the verification requirement.
-- **Never skip verification because the source is machine-readable — and never self-parse a spreadsheet into the artifact.** Structured spreadsheets and JSON files do not eliminate extraction errors — wrong row selection, wrong column mapping, wrong unit interpretation, and hallucinated parameters not present in the source all occur on structured data. **A structured (XLSX) table is extracted through the extractor fan-out exactly like a PDF page — every parameter/observable/ODE region, XLSX included, gets its own N=2 extractor fan-out + round-trip verification. You may NOT read `xlsx_json` values and write them into the artifact yourself.** If you find yourself about to merge a value you parsed from a spreadsheet, STOP and dispatch the extractors for that region instead. **This prohibition explicitly covers SCRIPTS.** You may NOT write or run any script — e.g. `build_core.py`, a "deterministic structural extraction script", a "core extract" builder, a row parser — that reads a workbook, `xlsx_json`, index rows, `core_extract.json`, or PDF text and derives, parses, or populates parameter / state / ODE / observable / dosing values or expressions. Turning source rows into artifact values IS extraction, and extraction happens ONLY through dispatched extractor agents under the N=2 fan-out — no matter how "deterministic", "structural", or "just parsing" the script looks. Scripts are permitted ONLY for orchestration: merging already-verified extractor outputs, running gates/tools (`unitcheck`, `symcheck`, `structural_gate`, `schema`), assembling `index.json`/`figure_manifest.yaml`, and file management. If a script you are about to write would output a `params`/`states`/`ode`/`observables`/`dosing` value or expression, that is the forbidden self-parse — dispatch extractors instead.
+- **Never skip verification because the source is machine-readable — and never self-parse a spreadsheet into the artifact.** Structured spreadsheets and JSON files do not eliminate extraction errors — wrong row selection, wrong column mapping, wrong unit interpretation, and hallucinated parameters not present in the source all occur on structured data. **A structured (XLSX) table is extracted through the extractor fan-out exactly like a PDF page — every parameter/observable/ODE region, XLSX included, gets its own N=2 extractor fan-out + round-trip verification. You may NOT read `extracted_inputs/` values and write them into the artifact yourself.** If you find yourself about to merge a value you parsed from a spreadsheet, STOP and dispatch the extractors for that region instead. **This prohibition explicitly covers SCRIPTS.** You may NOT write or run any script — e.g. `build_core.py`, a "deterministic structural extraction script", a "core extract" builder, a row parser — that reads a workbook, `extracted_inputs/`, index rows, `core_extract.json`, or PDF text and derives, parses, or populates parameter / state / ODE / observable / dosing values or expressions. Turning source rows into artifact values IS extraction, and extraction happens ONLY through dispatched extractor agents under the N=2 fan-out — no matter how "deterministic", "structural", or "just parsing" the script looks. Scripts are permitted ONLY for orchestration: merging already-verified extractor outputs, running gates/tools (`unitcheck`, `symcheck`, `structural_gate`, `schema`), assembling `index.json`/`figure_manifest.yaml`, and file management. If a script you are about to write would output a `params`/`states`/`ode`/`observables`/`dosing` value or expression, that is the forbidden self-parse — dispatch extractors instead.
 - **Your own reasoning is not verification.** "I checked and it looks correct" is not a verification step. Running `symcheck.py`, `unitcheck.py`, `structural_gate.py`, or `plausibility_gate.py` is.
 
 When in doubt: dispatch another agent, run another tool, or escalate to the user. Never resolve uncertainty by deciding.
@@ -39,54 +39,38 @@ Execute the following stages in order:
 
 ### Stage 1: Indexing — per-file fan-out with N=3 consensus
 
-#### Step 1a: XLSX pre-extraction and chunking (deterministic — no LLM)
+#### Step 1a: Input pre-extraction and chunking (deterministic — no LLM)
 
-Before dispatching any indexer agents, convert all XLSX files to readable JSON
-**and split large sheets into chunks of 25 rows**. The Read tool cannot parse
-binary `.xlsx` files, and agents reading 50+ rows of complex ODE expressions with
-CoVe on every row can exceed the 32k output token limit. Chunking bounds each
-agent's task to a predictable size.
+Before dispatching any indexer agents, convert every binary source document into
+files the indexer can actually Read. The Read tool cannot parse `.xlsx` or `.docx`,
+and agents reading 50+ rows of complex ODE expressions with CoVe on every row can
+exceed the 32k output token limit — so large regions are split into chunks of 25
+rows, which bounds each agent's task to a predictable size.
 
 ```bash
-python3 -c "
-import openpyxl, json, os, pathlib
-
-docs_path = '{docs_path}'
-out_dir = '{output_dir}/xlsx_json'
-pathlib.Path(out_dir).mkdir(parents=True, exist_ok=True)
-
-CHUNK_SIZE = 25
-
-for fname in sorted(os.listdir(docs_path)):
-    if not fname.lower().endswith('.xlsx'):
-        continue
-    wb = openpyxl.load_workbook(os.path.join(docs_path, fname), data_only=True)
-    for sheet in wb.sheetnames:
-        ws = wb[sheet]
-        rows = []
-        for row in ws.iter_rows(values_only=True):
-            cells = [str(c) if c is not None else '' for c in row]
-            if any(c.strip() for c in cells):
-                rows.append(cells)
-        # Always write the full sheet
-        full_path = os.path.join(out_dir, fname + '__' + sheet + '.json')
-        with open(full_path, 'w') as f:
-            json.dump({'file': fname, 'sheet': sheet, 'total_rows': len(rows), 'chunk': None, 'rows': rows}, f, indent=2)
-        print(f'Full: {full_path} ({len(rows)} rows)')
-        # Write chunks if sheet exceeds chunk size
-        if len(rows) > CHUNK_SIZE:
-            for i, start in enumerate(range(0, len(rows), CHUNK_SIZE)):
-                chunk_rows = rows[start:start + CHUNK_SIZE]
-                chunk_path = os.path.join(out_dir, fname + '__' + sheet + f'__chunk{i+1}.json')
-                with open(chunk_path, 'w') as f:
-                    json.dump({'file': fname, 'sheet': sheet, 'total_rows': len(rows),
-                               'chunk': i+1, 'chunk_start_row': start, 'rows': chunk_rows}, f, indent=2)
-                print(f'  Chunk {i+1}: {chunk_path} ({len(chunk_rows)} rows, starting row {start})')
-"
+python tools/prepare_inputs.py --docs-path {docs_path} --output-dir {output_dir}
 ```
 
-Verify every XLSX sheet produced both a full JSON and chunk JSON files before
-dispatching agents. If any file failed, fix it — agents must not receive binary files.
+- **Exit 0** → every document converted. Proceed.
+- **Exit 1** (prints `FAILED <file>: <reason>`) → a document could not be
+  converted, so it is invisible to extraction. Fix it before dispatching; do NOT
+  proceed with a partial input set, which looks identical to a paper that simply
+  lacks that content.
+
+This writes to `{output_dir}/extracted_inputs/` and prints one line per artifact:
+`PDF` (read directly by the indexer), `REGION` (a `{file, sheet, rows}` JSON — one
+per XLSX sheet or DOCX table, plus `__chunkN` files for regions over 25 rows), and
+`PROSE` (DOCX narrative text as `.txt`).
+
+**DOCX is not optional.** It was previously never converted and never dispatched,
+so roughly a third of some papers was silently skipped — 34% of park and 29% of
+volkova by character count, and it is the supplement tables (`tables1/2/3`,
+`datas3`) where parameters live. A DOCX table is emitted in the same shape as an
+XLSX sheet, so extractors need no special handling: it arrives as an
+`xlsx_region` block with a `rows` array.
+
+Verify the printed counts against what you can see in `{docs_path}` before
+dispatching agents.
 
 **Dispatch rule:** For sheets with ≤25 rows, dispatch 3 agents against the full
 sheet JSON. For sheets with >25 rows, dispatch 3 agents **per chunk** — every
@@ -95,19 +79,21 @@ a chunk expecting it to substitute for consensus on the full sheet.
 
 #### Step 1b: Per-file N=3 independent indexer agents
 
-For every source file (each PDF + each extracted XLSX text file), dispatch
+For every source file — each `PDF`, each `REGION`, and each `PROSE` file that
+Step 1a printed — dispatch
 **3 independent pdf-indexer agents in parallel** — each reads that one file only.
 
 ```
 Files to index (dispatch 3 agents per file/chunk, all in parallel):
 - 1-s2.0-S2589004225000136-main.pdf                          → 3 agents
 - mmc1.pdf                                                   → 3 agents
-- xlsx_json/mmc2.xlsx__<sheet>.json        (≤25 rows)        → 3 agents
-- xlsx_json/mmc3.xlsx__<sheet>__chunk1.json (rows 1-50)      → 3 agents
-- xlsx_json/mmc3.xlsx__<sheet>__chunk2.json (rows 51-100)    → 3 agents
-- xlsx_json/mmc3.xlsx__<sheet>__chunk3.json (rows 101-150)   → 3 agents
+- extracted_inputs/mmc2.xlsx__<sheet>.json            (≤25 rows)    → 3 agents
+- extracted_inputs/mmc3.xlsx__<sheet>__chunk1.json    (rows 1-25)   → 3 agents
+- extracted_inputs/mmc3.xlsx__<sheet>__chunk2.json    (rows 26-50)  → 3 agents
+- extracted_inputs/tables1.docx__table1.json          (DOCX table)  → 3 agents
+- extracted_inputs/tables1.docx__prose.txt            (DOCX prose)  → 3 agents
   ... (one agent group per chunk, all in parallel)
-- xlsx_json/mmc6.xlsx__<sheet>__chunkN.json                  → 3 agents per chunk
+- extracted_inputs/mmc6.xlsx__<sheet>__chunkN.json                  → 3 agents per chunk
   ...
 ```
 
@@ -175,13 +161,14 @@ index. If agent A reports 17 pages and agent B reports 16, identify the missing
 page and flag it for manual review — do NOT silently drop it.
 
 **Cleanup after consensus merge** — once `index.json` is written and the page
-coverage check passes, delete the per-agent index files and xlsx_json intermediates:
+coverage check passes, delete the per-agent index files and pre-extraction intermediates:
 
 ```bash
 # Delete per-agent index files (all agent 1/2/3 variants)
 find {output_dir} -maxdepth 1 -name 'index_*_1.json' -o -name 'index_*_2.json' -o -name 'index_*_3.json' | xargs rm -f
-# Delete xlsx_json intermediates
-find {output_dir}/xlsx_json -type f -delete && rmdir {output_dir}/xlsx_json 2>/dev/null || true
+# Delete pre-extraction intermediates (portable: the host is Windows, where
+# find/rmdir are not available)
+python -c "import shutil; shutil.rmtree(r'{output_dir}/extracted_inputs', ignore_errors=True)"
 ```
 
 Do not delete these until `index.json` exists and is non-empty. If cleanup fails, log
@@ -255,7 +242,7 @@ sheets may be skipped — each row is a symbol some `ode[].rhs` may divide by or
 reference, and an un-dispatched row becomes an UNRESOLVED symbol that will block the
 Stage 7 loop-closure gate.
 
-**Do NOT self-extract here.** Reading `index.json`, `xlsx_json`, or the source sheets at this
+**Do NOT self-extract here.** Reading `index.json`, `extracted_inputs/`, or the source sheets at this
 stage is for PLANNING ONLY — to count and locate the regions to dispatch. Do NOT parse the rows
 into parameters / ODEs / observables yourself, and do NOT write a script (e.g. `build_core.py`, a
 "structural extraction" builder) that does so — every value must come from the extractor fan-out
@@ -385,7 +372,24 @@ before proceeding to Stage 7.
 
 ### Stage 7: Final validation
 1. Run pydantic validation: `python tools/schema.py --validate {output_dir}/model_artifact.yaml`
-2. Run full unit check: `python tools/unitcheck.py --artifact {output_dir}/model_artifact.yaml`
+2. **Run the full dimensional check and act on its exit code.**
+    ```bash
+    python tools/unitcheck.py --artifact {output_dir}/model_artifact.yaml
+    ```
+    - **Exit 0** → no ODE is dimensionally inconsistent. Proceed.
+    - **Exit 1** (prints `UNITS_MISMATCH <state> <term> ...`) → that term's units do
+      not match `state_units/time_units`. Re-extract the offending parameter or
+      equation through the N=2 fan-out exactly as in Stages 3-4; never hand-edit a
+      value or a unit string to make the check pass.
+    - **Exit 2** → the artifact could not be loaded. Fix that first.
+
+    It also prints `INDETERMINATE <n>` and one `UNITS_INDETERMINATE` line per ODE it
+    could **not** check, because some symbol's declared units are not machine-parseable
+    (the Hurez gold's `cells/LNs+Spleen` is prose, not a unit). Record the count in
+    `extraction_log.md`. **Indeterminate is not a pass** — it means that ODE's units
+    were never verified, so a high count tells you dimensional analysis is not
+    actually protecting this model. It does not block, because unit *notation* is the
+    paper's choice and not something to re-extract.
 2b. **Re-run the observable guard** (idempotent — catches any observables added by
     a correction round since Stage 6):
     ```bash
