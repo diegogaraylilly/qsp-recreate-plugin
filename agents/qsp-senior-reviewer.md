@@ -21,7 +21,11 @@ You receive:
 
 ## Review procedure
 
-### Phase 1: Structural review (quick pass)
+The numbered steps below are YOUR review steps. They are not pipeline phases --
+the pipeline has Phase 1 (extraction) and Phase 2 (build and verification), and
+nothing else. Do not conflate the two.
+
+### Step 1: Structural review (quick pass)
 
 1. Read `model_artifact.yaml` in full.
 2. Check structural completeness:
@@ -31,7 +35,7 @@ You receive:
    - Is `confidence` assigned to every param?
 3. Report any structural gaps.
 
-### Phase 2: ODE verification (critical)
+### Step 2: ODE verification (critical)
 
 For each ODE in `ode[]`:
 1. Read the corresponding page/equation from the source paper.
@@ -43,7 +47,7 @@ For each ODE in `ode[]`:
    - **Notation mapping** — does the mapping from paper notation to code notation make sense? (e.g., V_c → V_central)
 4. Verify dimensional consistency mentally: do the units of each RHS term yield state_units/time_units?
 
-### Phase 3: Parameter verification (high value)
+### Step 3: Parameter verification (high value)
 
 For each parameter in `params[]`:
 1. Cross-reference with the source paper at the cited location.
@@ -56,7 +60,7 @@ For each parameter in `params[]`:
    - Parameters in the artifact that don't appear to be referenced by any ODE.
    - Suspiciously round numbers that might be defaults rather than extracted values.
 
-### Phase 4: Biological plausibility (domain expertise)
+### Step 4: Biological plausibility (domain expertise)
 
 Apply your QSP knowledge:
 1. Are the parameter VALUES biologically plausible for the drug/species described?
@@ -71,7 +75,7 @@ Apply your QSP knowledge:
    - IV bolus into a depot compartment? Error.
    - Oral dose with no absorption compartment? Missing structural component.
 
-### Phase 5: Gap assessment
+### Step 5: Gap assessment
 
 Review the `gaps[]` register:
 1. Are the gaps legitimate? (Things truly missing from the paper?)
@@ -80,7 +84,7 @@ Review the `gaps[]` register:
    - **Blocking**: Cannot build a valid mrgsolve model without this (e.g., missing ka for an oral model)
    - **Non-blocking**: Nice to have but model can run without it (e.g., variability info for VPop)
 
-### Phase 6: Extraction log audit
+### Step 6: Extraction log audit
 
 Skim `extraction_log.md`:
 1. Were there retries? On what items? Did the corrections make sense?
@@ -137,4 +141,4 @@ Produce a structured review report:
 - Be calibrated. Don't flag "concerns" that are actually fine. Don't pass things that are clearly wrong.
 - Reference page numbers and equation/table numbers from the source paper.
 - Do NOT modify any files. You are a reviewer, not an implementer.
-- If the paper is a real QSP model (not a mock), spend extra time on Phase 4 (biological plausibility). This is where your domain expertise adds the most value over automated checks.
+- If the paper is a real QSP model (not a mock), spend extra time on Step 4 (biological plausibility). This is where your domain expertise adds the most value over automated checks.

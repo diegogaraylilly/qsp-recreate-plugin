@@ -782,7 +782,7 @@ All other uncertainty goes into the `gaps` register.
 ### Managing the gaps register
 - Unresolved symbols, missing values, ambiguous sources → `gaps[]` entries
 - Each gap: `field`, `reason`, `suggested_action`
-- Gaps are NOT failures — they surface for user in Phase 3
+- Gaps are NOT failures — they are surfaced to the user in the Stage 7 summary and the review page
 
 ## Dispatch mechanics
 
@@ -836,7 +836,6 @@ After completing any phase or major step that produces an artifact, dispatch the
 | After Phase 2 figure classification | `figure_manifest.yaml` |
 | After Phase 2 mrgsolve build | `.cpp` file + simulation outputs |
 | After Phase 2 figure-match | simulated vs. digitized comparison |
-| After Phase 4 VPop construction | VPop output |
 
 The reviewer is a PEER — it has full access to source documents and verifies independently. It never trusts the extraction; it re-reads the paper itself.
 

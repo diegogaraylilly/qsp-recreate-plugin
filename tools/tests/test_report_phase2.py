@@ -259,7 +259,7 @@ class TestRenderWithPhase2:
         update_phase2_digitized_summary(output_dir, digitized_dir)
         html_path = render(output_dir, open_viewer=False)
         assert Path(html_path).exists()
-        html = Path(html_path).read_text()
+        html = Path(html_path).read_text(encoding="utf-8")
         assert "Phase 2" in html
 
     def test_render_does_not_crash_with_empty_sidecar(self, output_dir):

@@ -241,7 +241,12 @@ class Gap(_Strict):
 
 
 class OutputConstraint(BaseModel):
-    """Physiological range on an observable (for VPop in Phase 4)."""
+    """Physiological range on an observable, as stated by the paper.
+
+    Real extracted data -- the Hurez gold carries 14 of these. Nothing in the
+    pipeline consumes them yet; they are recorded so a reviewer can check them
+    against the paper.
+    """
     observable: str
     lower_bound: Optional[float] = None
     upper_bound: Optional[float] = None

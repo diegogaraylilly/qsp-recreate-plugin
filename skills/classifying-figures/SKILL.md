@@ -20,7 +20,7 @@ You are reading a QSP paper and classifying every figure and table into one of f
 |---|---|
 | `reproducible-now` | All information needed to reproduce this figure exists in `model_artifact.yaml` — no parameter fitting required |
 | `needs-calibration` | Reproducing this figure requires parameter values estimated by fitting to experimental data (Phase 2) |
-| `needs-vpop` | Reproducing this figure requires a virtual population (Phase 4) |
+| `needs-vpop` | Shows population spread, so it cannot be reproduced from a single model run — out of scope |
 | `table` | This is a numerical summary table or a schematic/diagram — nothing to plot from (x,y) data |
 
 ## Key rules

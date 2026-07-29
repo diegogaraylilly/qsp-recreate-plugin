@@ -284,7 +284,7 @@ if(p1.parameters&&p1.parameters.length){
     const src=p.source?(p.source.file||'')+(p.source.page?' p.'+p.source.page:''):'';
     let bndHtml;
     if(p.lower_bound!=null||p.upper_bound!=null)bndHtml='['+(p.lower_bound!=null?p.lower_bound:'—')+', '+(p.upper_bound!=null?p.upper_bound:'—')+']';
-    else if(p.no_bound_appropriate)bndHtml='<span style="color:#94a3b8;font-size:11px" title="Constant or derived — not varied in VPop/SA">n/a</span>';
+    else if(p.no_bound_appropriate)bndHtml='<span style="color:#94a3b8;font-size:11px" title="Constant or derived — deliberately not given a range/SA">n/a</span>';
     else bndHtml='<span style="color:#ef4444;font-weight:600" title="Bounds not yet set">missing</span>';
     const btnTd=el('td');
     const btn=document.createElement('button');
@@ -407,7 +407,10 @@ else{
     figs.forEach(fig=>{
       if(fig.classification==='needs-vpop'){
         const ph=el('div','placeholder-panel');
-        ph.innerHTML='<strong>'+fig.label+'</strong><br>Will be populated in Phase 4 (VPop)';
+        // Keep the marker -- it tells the reader this figure is out of scope --
+        // but do not promise a later stage that does not exist.
+        ph.innerHTML='<strong>'+fig.label+'</strong><br>Out of scope: shows population spread, '
+                    +'so it cannot be reproduced from a single model run';
         grid.appendChild(ph);return
       }
       const panel=el('div','figure-panel');
@@ -504,17 +507,10 @@ collapsible(hdr,body);sec.appendChild(hdr);sec.appendChild(body);
 document.getElementById('main').appendChild(sec)
 })()}
 
-// Placeholder phases
-[['4','VPop Construction','Virtual population distributions will appear here after Phase 4.'],
- ['5','Clinical-Data-Conditioned VPop','Conditioned VP sampling results will appear here after Phase 5.']
-].forEach(([num,title,desc])=>{
-  if(D['phase'+num])return;
-  const sec=el('div','phase-section');
-  const hdr=el('div','phase-header collapsed');hdr.innerHTML='<h2>Phase '+num+' — '+title+'</h2><span class="chevron">▾</span>';
-  const body=el('div','phase-body hidden');body.appendChild(el('div','placeholder-panel',desc));
-  collapsible(hdr,body);sec.appendChild(hdr);sec.appendChild(body);
-  document.getElementById('main').appendChild(sec)
-});
+// Deliberately no placeholder phase sections here. The pipeline has Phase 1
+// (extraction) and Phase 2 (build and verification), and nothing after that, so
+// rendering a collapsed section promising later content told the reader something
+// that was never coming. Do not add them back without a phase that exists.
 </script>
 </body>
 </html>"""

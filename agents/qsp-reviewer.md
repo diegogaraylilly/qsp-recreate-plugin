@@ -52,10 +52,11 @@ Return a structured JSON report:
 - **Simulation output:** Verify steady-state values are physiologically plausible.
 - **Figure match:** Verify simulated curves quantitatively match digitized data within tolerance.
 
-### Phase 4 (VPop)
+### Parameter bounds and output constraints
+Only when the artifact actually carries them — `params[].lower_bound`/`upper_bound` and
+`output_constraints[]` are optional, and absent is not a defect.
 - **Parameter ranges:** Verify bounds match paper-stated ranges.
 - **Plausibility criteria:** Verify output constraints match paper.
-- **Population statistics:** Verify distributions are biologically plausible.
 
 ## Rules
 

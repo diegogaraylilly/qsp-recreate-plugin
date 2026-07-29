@@ -3,7 +3,7 @@
 Classifications:
   reproducible-now    PK/PD time-courses, dose-response curves, observable plots
   needs-calibration   Requires fitted parameters (Phase 2)
-  needs-vpop          Requires virtual population (Phase 4)
+  needs-vpop          Shows population spread; not reproducible from one model run
   table               Numerical summary table
 
 Usage:

@@ -104,8 +104,9 @@ For each dosing entry:
 3. Simulation at t=0 produces correct initial conditions
 4. Steady-state (pre-dose) values are physiologically meaningful
 
-## Phase 4: VPop verification
+## Parameter bounds and output constraints
+
+Only when present — both sections are optional in the schema.
 
 1. Parameter bounds match paper-stated ranges
 2. Output constraints match paper
-3. Sampled distributions produce physiologically plausible outputs
