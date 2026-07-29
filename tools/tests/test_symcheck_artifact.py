@@ -12,16 +12,29 @@ import sys
 from pathlib import Path
 
 import pytest
+import os
+import pathlib
 
 yaml = pytest.importorskip("yaml")
 
-PY = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/tda-harness/.venv/Scripts/python.exe"
+PY = sys.executable
 SYMCHECK = str(Path(__file__).resolve().parents[2] / "tools" / "symcheck.py")
 
 # For the mirror-drift cross-check (FIX F): the ACTUAL harness reward gate and the
 # gold artifact it scores 1.0 (17 inherent Lymph_Node residuals).
-HARNESS_DIR = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/tda-harness"
-GOLD = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/papers/hurez/model_artifact.yaml"
+# --- portability -------------------------------------------------------------
+# These were absolute paths on one developer's machine, so the whole file failed
+# for anyone else instead of skipping. `papers/` is a SIBLING of this repo, not
+# part of it, so its absence is normal and must skip rather than fail.
+_TDA_ROOT = pathlib.Path(os.environ.get("TDA_ROOT",
+                                        pathlib.Path(__file__).resolve().parents[3]))
+
+HARNESS_DIR = str(_TDA_ROOT / "tda-harness")
+GOLD = str(_TDA_ROOT / "papers" / "hurez" / "model_artifact.yaml")
+
+requires_gold = pytest.mark.skipif(
+    not pathlib.Path(GOLD).exists(),
+    reason="Hurez gold not present -- papers/ is a sibling of this repo, not part of it")
 
 
 def _artifact(tmp, artifact):
@@ -259,6 +272,7 @@ def test_utf8_stray_byte_still_reports_unresolved(tmp_path):
 # --- FIX F: mirror-drift cross-check against the ACTUAL harness reward gate ---
 
 
+@requires_gold
 def test_symcheck_matches_harness_gate_on_gold():
     """FIX F: symcheck --artifact UNRESOLVED_COUNT must equal the harness reward gate
     (_count_unresolved) on the gold artifact — the shared, canonical anti-drift anchor.
@@ -456,6 +470,7 @@ def _advisory_states(out: str) -> set[str]:
     }
 
 
+@requires_gold
 def test_gold_bijection_no_longer_gates(tmp_path):
     """Gold cross-check for the no-ODE advisory fix (spec FIX 1 gold validation).
 

@@ -8,6 +8,14 @@
 #   compile_error: {"status":"compile_error","cpp_path":"...","message":"...","warnings":[...]}
 #   error:         {"status":"error","message":"..."}
 
+.missing <- setdiff(c("jsonlite", "yaml"), rownames(installed.packages()))
+if (length(.missing)) {
+  cat(sprintf(
+    '{"status":"error","message":"missing R packages: %s. Run setup_r.sh, or: Rscript -e \\"install.packages(c(%s))\\""}\n',
+    paste(.missing, collapse = ", "),
+    paste(sprintf("'%s'", .missing), collapse = ", ")))
+  quit(status = 1)
+}
 suppressPackageStartupMessages({
   library(jsonlite)
   library(yaml)
@@ -19,8 +27,11 @@ source(file.path(dirname(sub("--file=", "", commandArgs(trailingOnly=FALSE)[grep
 # CLI args
 # ---------------------------------------------------------------------------
 args <- commandArgs(trailingOnly = TRUE)
-artifact_path <- NULL
-output_path   <- NULL
+artifact_path   <- NULL
+output_path     <- NULL
+order_file      <- NULL
+main_order_arg  <- NULL
+table_order_arg <- NULL
 
 i <- 1
 while (i <= length(args)) {
@@ -28,6 +39,8 @@ while (i <= length(args)) {
     artifact_path <- args[i + 1]; i <- i + 2
   } else if (args[i] == "--output") {
     output_path <- args[i + 1]; i <- i + 2
+  } else if (args[i] == "--order-file") {
+    order_file <- args[i + 1]; i <- i + 2
   } else {
     i <- i + 1
   }
@@ -53,7 +66,8 @@ if (grepl("\\.ya?ml$", artifact_path, ignore.case = TRUE)) {
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-`%||%` <- function(a, b) if (!is.null(a)) a else b
+# %||% is defined in utils/yaml_to_cpp.R (sourced above) so build_main_block
+# and build_init_block can share it too.
 
 # ---------------------------------------------------------------------------
 # Build $PROB
@@ -70,35 +84,65 @@ prob_block <- paste0(
 
 # ---------------------------------------------------------------------------
 # Build $PARAM
+# De-duplicates by name (keep first occurrence) via build_param_block --
+# mrgsolve rejects a repeated name outright ("Duplicated model names"), and
+# the real Hurez gold declares 'Steroid_LN'/'Steroid_Skin' twice each.
 # ---------------------------------------------------------------------------
-param_lines <- vapply(artifact$params, function(p) {
-  sprintf("%-25s = %s", p$name, format(p$value, scientific = FALSE))
-}, character(1))
-param_block <- paste0("$PARAM\n", paste(param_lines, collapse = "\n"), "\n")
+all_warnings <- character(0)
+
+param_result <- build_param_block(artifact)
+param_block  <- param_result$text
+all_warnings <- c(all_warnings, param_result$warnings)
 
 # ---------------------------------------------------------------------------
 # Build $INIT
 # ---------------------------------------------------------------------------
-init_lines <- vapply(artifact$states, function(s) {
-  sprintf("%-25s = %s", s$name, format(s$initial, scientific = TRUE))
-}, character(1))
-init_block <- paste0("$INIT\n", paste(init_lines, collapse = "\n"), "\n")
+init_block <- build_init_block(artifact)
+# Count of states ACTUALLY emitted into $INIT (algebraic no-ODE states, C1,
+# are dropped entirely -- see build_init_block). n_states below must report
+# this, not length(artifact$states), or it overstates what the .cpp actually
+# declares (Minor, final review).
+n_states_emitted <- length(artifact$states %||% list()) - length(algebraic_state_names(artifact))
 
 # ---------------------------------------------------------------------------
-# Build $MAIN — derived concentrations used in ODEs
-# Cc_* are amount/volume intermediates referenced in the ODE RHS.
-#   Cc_ANF [nmol/L]  = ANF_central / Vc
-#   Cc_SIF [nmol/L]  = SIF_central / Vc
-#   Cc_DAX [nM=nmol/L] = DAX_central / Vc
-#   Cc_LIT [ug/L]    = LIT_central / Vc  (LIT_central in ug, Vc in L)
+# Build $MAIN — derived intermediates in dependency order, then expression ICs.
+# Order comes from tools/build_check.py (main_order); this script never infers it.
 # ---------------------------------------------------------------------------
-main_block <- paste0(
-  "$MAIN\n",
-  "double Cc_ANF = ANF_central / Vc;\n",
-  "double Cc_SIF = SIF_central / Vc;\n",
-  "double Cc_DAX = DAX_central / Vc;\n",
-  "double Cc_LIT = LIT_central / Vc;\n"
-)
+if (!is.null(order_file) && file.exists(order_file)) {
+  ord <- jsonlite::fromJSON(order_file, simplifyVector = TRUE)
+  main_order_arg  <- as.character(ord$main_order)
+  table_order_arg <- as.character(ord$table_order)
+}
+
+# ---------------------------------------------------------------------------
+# Guard (final-review Finding C2) -- refuse to guess when a $MAIN promotion is
+# needed and no order file resolved (--order-file omitted, pointing at a
+# missing file, or missing main_order inside it -- main_order_arg stays NULL
+# in all three cases). See needs_main_promotion() in utils/yaml_to_cpp.R for
+# the full rationale: silently falling back to artifact declaration order
+# here can assemble a materially DIFFERENT model -- different $MAIN
+# intermediates, different $TABLE/$CAPTURE contents, different simulated
+# values (KC_Activity 287.04 vs 259.31 at t=50 on the real Hurez gold) --
+# while both ways report status: success. An artifact that does NOT need a
+# promotion is unaffected: needs_main_promotion() is FALSE and this guard
+# never fires, so it still builds fine with no --order-file at all.
+# ---------------------------------------------------------------------------
+if (is.null(main_order_arg) && needs_main_promotion(artifact)) {
+  cat(toJSON(list(
+    status  = "error",
+    message = paste(
+      "artifact needs a $MAIN promotion (some ode[].rhs references an observable)",
+      "but no usable --order-file was resolved -- refusing to fall back to artifact",
+      "declaration order, which can silently build a different model. Run:",
+      "python tools/build_check.py --artifact <artifact> --write-order <order.json>,",
+      "then re-run build_model.R with --order-file <order.json>."
+    )
+  ), auto_unbox = TRUE))
+  cat("\n")
+  quit(status = 1)
+}
+
+main_block <- build_main_block(artifact, main_order_arg)
 
 # ---------------------------------------------------------------------------
 # Build $ODE
@@ -111,14 +155,15 @@ ode_block <- paste0("$ODE\n", paste(ode_lines, collapse = "\n"), "\n")
 
 # ---------------------------------------------------------------------------
 # Build $TABLE + $CAPTURE
+# $TABLE holds only observables NOT promoted to $MAIN and NOT colliding with a
+# declared state, in dependency order. See build_table_block for both
+# exclusion classes; the state-collision class is warned (main_names is not --
+# build_check.py already reports that promotion itself).
 # ---------------------------------------------------------------------------
-table_lines <- vapply(artifact$observables, function(obs) {
-  cpp_expr <- rhs_to_cpp(obs$expr)
-  sprintf("double %s = %s;", obs$name, cpp_expr)
-}, character(1))
-capture_names <- vapply(artifact$observables, function(obs) obs$name, character(1))
-table_block   <- paste0("$TABLE\n", paste(table_lines, collapse = "\n"), "\n")
-capture_block <- paste0("$CAPTURE\n", paste(capture_names, collapse = " "), "\n")
+table_result  <- build_table_block(artifact, main_order_arg, table_order_arg)
+table_block   <- table_result$table
+capture_block <- table_result$capture
+all_warnings  <- c(all_warnings, table_result$warnings)
 
 # ---------------------------------------------------------------------------
 # Build $SET  (solver tolerances per project spec)
@@ -162,17 +207,17 @@ result <- tryCatch({
   list(
     status   = "success",
     cpp_path = normalizePath(output_path),
-    n_params = length(artifact$params),
-    n_states = length(artifact$states),
+    n_params = param_result$n,
+    n_states = n_states_emitted,
     n_ode    = length(artifact$ode),
-    warnings = character(0)
+    warnings = as.list(all_warnings)
   )
 }, error = function(e) {
   list(
     status   = "compile_error",
     cpp_path = normalizePath(output_path),
     message  = conditionMessage(e),
-    warnings = character(0)
+    warnings = as.list(all_warnings)
   )
 })
 

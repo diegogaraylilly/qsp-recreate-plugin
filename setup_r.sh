@@ -79,3 +79,8 @@ echo "[setup_r] Setup complete. You can now run /qsp-recreate."
 echo ""
 echo "  If 'Rscript' is not found in new shells, add to ~/.bashrc:"
 echo "    module load R"
+
+# ── 4. build_model.R deps (yaml, jsonlite) ────────────────────────────────────
+# build_model.R requires these to read model_artifact.yaml and emit its status JSON.
+Rscript -e 'pkgs <- c("yaml","jsonlite"); miss <- pkgs[!pkgs %in% rownames(installed.packages())]; if (length(miss)) install.packages(miss, repos="https://cloud.r-project.org")'
+Rscript -e 'library(yaml); library(jsonlite); cat("R_DEPS_OK\n")'

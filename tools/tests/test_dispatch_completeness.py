@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 
 import pytest
+import os
+import pathlib
 
 yaml = pytest.importorskip("yaml")
 
@@ -16,9 +18,20 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 import dispatch_completeness as dc  # noqa: E402
 
-PY = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/tda-harness/.venv/Scripts/python.exe"
+PY = sys.executable
 GATE = str(TOOLS / "dispatch_completeness.py")
-GOLD = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/papers/hurez/model_artifact.yaml"
+# --- portability -------------------------------------------------------------
+# These were absolute paths on one developer's machine, so the whole file failed
+# for anyone else instead of skipping. `papers/` is a SIBLING of this repo, not
+# part of it, so its absence is normal and must skip rather than fail.
+_TDA_ROOT = pathlib.Path(os.environ.get("TDA_ROOT",
+                                        pathlib.Path(__file__).resolve().parents[3]))
+
+GOLD = str(_TDA_ROOT / "papers" / "hurez" / "model_artifact.yaml")
+
+requires_gold = pytest.mark.skipif(
+    not pathlib.Path(GOLD).exists(),
+    reason="Hurez gold not present -- papers/ is a sibling of this repo, not part of it")
 
 
 def test_scan_signals_counts_groups():
@@ -140,6 +153,7 @@ def test_mg_per_kg_still_counts_as_dose():
 
 
 @pytest.mark.skipif(not Path(GOLD).exists(), reason="gold artifact not present")
+@requires_gold
 def test_gold_survival_passes():
     # The Hurez gold has dosing populated -> must PASS (never false-fail a good artifact).
     with open(GOLD, encoding="utf-8") as f:

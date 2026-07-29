@@ -1,8 +1,11 @@
 import subprocess, sys
 from pathlib import Path
 import openpyxl
+import os
+import pathlib
+import sys
 
-PY = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/tda-harness/.venv/Scripts/python.exe"
+PY = sys.executable
 GATE = str(Path(__file__).resolve().parents[2] / "tools" / "cleanliness_gate.py")
 
 def _wb(tmp, rows, merge=None):

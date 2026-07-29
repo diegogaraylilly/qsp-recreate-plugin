@@ -29,10 +29,52 @@ params:
 
   # Repeat for every param in the artifact
 
+compartments:
+  - name: <the symbol the ODEs use for this compartment>
+    kind: pk | physiological | depot
+    volume_param: <name of the params[] entry holding its volume, or null for a depot>
+    drug: <drug name if this is a PK or depot compartment, else omit>
+    compartment_evidence: "<verbatim quoted sentence or table cell from paper>"
+
+  # Repeat for every compartment the model uses. See *How to assign compartment
+  # `kind`* below. Omit the section entirely if the paper defines no compartments.
+
 characterization_notes: |
   Optional: note any ambiguous cases, states the paper is unclear about, or
   anything the scientist should pay special attention to when confirming.
 ```
+
+## How to assign compartment `kind`
+
+A missing compartment volume is often not printed in the paper at all, and the
+value a scientist should be offered depends entirely on what kind of compartment
+it is — a PK volume of distribution is a fitted model quantity, an anatomical
+volume is a textbook physiological number, and a depot has no volume. Nothing
+else in the pipeline can make this call, so it is yours.
+
+- `pk` — a pharmacokinetic volume of distribution for a drug. Look for: central
+  / peripheral compartments, `Vc`/`Vp`/`V1`/`V2`, two- or three-compartment PK
+  language, values obtained by fitting concentration-time data.
+- `physiological` — an anatomical volume of a real tissue or fluid space. Look
+  for: blood, plasma, skin, lymph node, spleen, tumour, a named organ; values
+  cited from a reference or textbook rather than fitted.
+- `depot` — an amount-only absorption site with no volume: a subcutaneous or
+  oral dosing site that species enter and leave without a concentration ever
+  being defined. Its `volume_param` MUST be null. A depot is usually also the
+  target named in `dosing[].compartment`.
+
+Two naming notes, because the symbol you record must be the one the equations
+actually use:
+
+- For `pk` and `physiological`, `name` is the **volume-divisor token** appearing
+  in `ode[].rhs` — e.g. `Central` in `1/Central*(...)`. It is not a state name;
+  the states in that compartment usually carry it as a suffix
+  (`Anifrolumab_Central`).
+- For `depot`, `name` is the **dosing-target state name** itself
+  (e.g. `Anifrolumab_SC`), matching `dosing[].compartment`.
+
+If a compartment name contains a space in the source, record the underscore form
+the equations resolve to: `[Lymph Node]` becomes `Lymph_Node`.
 
 ## How to assign `steady_state_baseline`
 

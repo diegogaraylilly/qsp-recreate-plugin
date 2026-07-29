@@ -17,7 +17,10 @@ def test_n3_fanout_is_pre_merge_not_post_merge():
     the instruction text encodes the correct ordering constraint.
     """
     supervisor_path = Path(__file__).resolve().parent.parent.parent / "agents" / "qsp-supervisor.md"
-    text = supervisor_path.read_text()
+    # Explicit utf-8: the default on Windows is cp1252, which raises
+    # UnicodeDecodeError on the em-dashes and smart quotes in the agent prose,
+    # silently turning this contract test into a permanent error.
+    text = supervisor_path.read_text(encoding="utf-8")
 
     # The old (wrong) language: fan-out triggers "after Stage 4" or "after Stages 3 and 4"
     old_pattern = re.compile(r"after Stages? [34].*fan.out|fan.out.*after Stages? [34]", re.IGNORECASE)
@@ -63,7 +66,7 @@ def test_pipeline_headless_emits_expected_fields():
 
         artifact_path = Path(result["artifact_path"])
         assert artifact_path.exists()
-        with open(artifact_path) as f:
+        with open(artifact_path, encoding="utf-8") as f:
             art = yaml.safe_load(f)
 
         required_top_level = ["meta", "states", "params", "ode", "observables",

@@ -1,17 +1,18 @@
 """Deterministic observable over-generation guard.
 
 Quarantines observables that are (1) rate/flux-named, (2) referenced by no ODE
-rhs and no OTHER observable expr, and (3) not plotted — moving them to gaps[]
-rather than deleting them. Mechanizes the exclusion rule extracting-observables
-already declares "unambiguous", enforced deterministically because per-region
-dispatch overrides the prose ("Extract fluxes" beat "exclude fluxes").
+rhs and no OTHER observable expr, and (3) not plotted — moving them to
+derived_intermediates[] rather than deleting them. Mechanizes the exclusion rule
+extracting-observables already declares "unambiguous", enforced deterministically
+because per-region dispatch overrides the prose ("Extract fluxes" beat "exclude
+fluxes").
 
 "referenced" is defined by symcheck's canonicalizer/free-symbol logic so it means
 exactly what the loop-closure gate means.
 
 CLI:
     python tools/observable_guard.py --artifact model_artifact.yaml           # report
-    python tools/observable_guard.py --artifact model_artifact.yaml --apply   # quarantine -> gaps
+    python tools/observable_guard.py --artifact model_artifact.yaml --apply   # quarantine -> derived_intermediates
     python tools/observable_guard.py --artifact model_artifact.yaml --json     # machine-readable
 """
 from __future__ import annotations
@@ -88,30 +89,61 @@ def classify_observables(artifact: dict) -> dict:
     return {"kept": survivors, "quarantined": quarantined}
 
 
-_GAP_REASON = (
-    "suspected internal flux/rate intermediate — rate/flux-named, referenced by no "
-    "ODE or observable, and not plotted; the ODEs already inline this term. "
-    "Quarantined to protect observable precision."
-)
-_GAP_ACTION = "restore to observables only if the paper reports/plots this quantity"
-
-
 def apply_guard(artifact: dict) -> dict:
-    """Move quarantined observables into gaps[]; return the mutated artifact.
+    """Move quarantined observables into derived_intermediates[] or gaps[]; return
+    the artifact.
 
-    Idempotent: a re-run finds nothing to quarantine (already out of observables[])
-    and de-dupes gap entries on (field, reason).
+    A rate/flux term referenced by nothing external is an internal assignment the
+    ODEs inline -- it belongs in $MAIN, not in the reported gap register and not in
+    observables[] where it collapses the faithfulness multiplier.
+
+    Exception: an observable with no (or whitespace-only) expr cannot become a
+    $MAIN assignment -- there is nothing to assign. schema.DerivedIntermediate.expr
+    has a non-empty validator (unlike Observable.expr, which has none), so routing
+    it there would turn a harmless gap into a hard Stage-7 pydantic failure. That
+    case is genuinely a gap: it goes to gaps[] instead, with enough detail for a
+    human to supply the missing expression or drop the item.
+
+    Reward-neutral: the item leaves observables[] either way, so the scored section
+    is unchanged; only the destination differs, and neither derived_intermediates[]
+    nor gaps[] is scored.
+
+    Idempotent: a re-run finds nothing to quarantine and de-dupes on name (gaps[]
+    de-dupes on field, derived_intermediates[] de-dupes on name).
     """
     res = classify_observables(artifact)
     artifact["observables"] = res["kept"]
+    dis = artifact.get("derived_intermediates") or []
     gaps = artifact.get("gaps") or []
-    seen = {(g.get("field"), g.get("reason")) for g in gaps}
+    dis_seen = {d.get("name") for d in dis}
+    gap_seen = {g.get("field") for g in gaps}
     for o in res["quarantined"]:
-        entry = {"field": o.get("name"), "reason": _GAP_REASON, "suggested_action": _GAP_ACTION}
-        key = (entry["field"], entry["reason"])
-        if key not in seen:
-            gaps.append(entry)
-            seen.add(key)
+        name = o.get("name")
+        expr = _obs_expr(o)
+        if not expr.strip():
+            if name in gap_seen:
+                continue
+            gaps.append({
+                "field": name,
+                "reason": (f"observable {name!r} was quarantined as an unreferenced, "
+                           "unplotted rate/flux term but carries no expr, so it "
+                           "cannot be emitted as a $MAIN assignment"),
+                "suggested_action": ("supply an expr for this observable so it can "
+                                      "be promoted to derived_intermediates[], or "
+                                      "confirm it should be dropped entirely"),
+            })
+            gap_seen.add(name)
+            continue
+        if name in dis_seen:
+            continue
+        dis.append({
+            "name": name,
+            "expr": expr,
+            "units": o.get("units"),
+            "source": o.get("source"),
+        })
+        dis_seen.add(name)
+    artifact["derived_intermediates"] = dis
     artifact["gaps"] = gaps
     return artifact
 
@@ -131,7 +163,8 @@ def _load(path: str):
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deterministic observable over-generation guard")
     ap.add_argument("--artifact", required=True, help="Path to model_artifact.yaml")
-    ap.add_argument("--apply", action="store_true", help="Move suspects into gaps[] and write back")
+    ap.add_argument("--apply", action="store_true",
+                     help="Move suspects into derived_intermediates[] and write back")
     ap.add_argument("--json", action="store_true", help="Machine-readable output")
     args = ap.parse_args()
 
@@ -156,7 +189,8 @@ def main() -> int:
     if args.json:
         print(json.dumps({
             "counts": {"kept": len(res["kept"]), "quarantined": len(res["quarantined"])},
-            "quarantined": [{"name": o.get("name"), "reason": _GAP_REASON} for o in res["quarantined"]],
+            "quarantined": [{"name": o.get("name"), "destination": "derived_intermediates"}
+                            for o in res["quarantined"]],
             "applied": bool(args.apply),
         }, indent=2))
     else:

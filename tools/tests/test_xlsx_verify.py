@@ -6,8 +6,10 @@ import sys
 from pathlib import Path
 
 import pytest
+import os
+import pathlib
 
-PY = "C:/Users/L140197/OneDrive - Eli Lilly and Company/TDA_final/tda-harness/.venv/Scripts/python.exe"
+PY = sys.executable
 TOOL = str(Path(__file__).resolve().parents[2] / "tools" / "xlsx_verify.py")
 
 

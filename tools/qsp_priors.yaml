@@ -324,3 +324,27 @@ rules:
       that is numerically fragile and biologically unjustified in most
       steady-state ODE contexts. Investigate the upstream structural cause
       before accepting.
+
+# Textbook human reference volumes, used ONLY to pre-fill a scientist_inputs.yaml
+# stub as status: proposed. A prior never auto-confirms and never enters the
+# artifact without human sign-off.
+# Keys are matched case- and separator-insensitively against a compartment's
+# symbol, and against each `aliases` entry, so a real artifact name like
+# `Central` or `Volume_LN` resolves. The previous keys (`Central_mAb`,
+# `Peripheral_mAb`) matched nothing any paper would ever name a parameter, so
+# the whole `pk` tier was unreachable.
+compartment_volumes:
+  physiological:
+    blood:       {value: 5.0,  units: L,  basis: "70 kg human, total blood volume",
+                  aliases: [blood, volume_blood, v_blood]}
+    plasma:      {value: 3.0,  units: L,  basis: "70 kg human, plasma volume",
+                  aliases: [plasma, volume_plasma, v_plasma]}
+    lymph_node:  {value: 1.0,  units: L,  basis: "total lymph node + spleen volume, order of magnitude",
+                  aliases: [lymph_node, volume_ln, v_ln, ln, lymphnode]}
+    skin:        {value: 8.0,  units: mL, basis: "lesional skin volume, order of magnitude",
+                  aliases: [skin, volume_skin, v_skin]}
+  pk:
+    central:     {value: 3.0, units: L, basis: "typical mAb central volume ~ plasma volume",
+                  aliases: [central, vc, v1, v_c, v_central, volume_central]}
+    peripheral:  {value: 3.0, units: L, basis: "typical mAb peripheral volume, 2-compartment model",
+                  aliases: [peripheral, vp, v2, v_p, v_peripheral, volume_peripheral]}

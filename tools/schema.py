@@ -15,7 +15,17 @@ from enum import Enum
 from typing import Optional
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class _Strict(BaseModel):
+    """Base for models where an unrecognized key is a bug, not free-form content.
+
+    Silent-ignore is how `Source.sheet` was dropped for months: the gold wrote it,
+    pydantic discarded it, nothing complained. A new sub-model inherits strictness
+    here by default rather than by someone remembering to add a line.
+    """
+    model_config = ConfigDict(extra="forbid")
 
 
 # --- Enums ---
@@ -23,6 +33,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 class Confidence(str, Enum):
     high = "high"
     med = "med"
+    medium = "medium"   # gold uses both spellings: 315 high, 8 med, 3 medium
     low = "low"
 
 
@@ -59,12 +70,13 @@ class FigureManifest(BaseModel):
 
 # --- Sub-models ---
 
-class Source(BaseModel):
+class Source(_Strict):
     """Locator for a value's origin in the paper.
 
     At minimum, `file` is required. Additional fields narrow the location.
     """
     file: str
+    sheet: Optional[str] = None   # XLSX sheet name; gold already writes it
     page: Optional[int] = None
     equation: Optional[int] = None
     table: Optional[int] = None
@@ -76,7 +88,7 @@ class Source(BaseModel):
     verbatim_text: Optional[str] = None  # quoted paper text confirming the value (≤200 chars)
 
 
-class Meta(BaseModel):
+class Meta(_Strict):
     """Paper-level metadata."""
     paper_title: str
     doi: str
@@ -85,10 +97,10 @@ class Meta(BaseModel):
     pdf_files: list[str] = Field(min_length=1)
 
 
-class State(BaseModel):
+class State(_Strict):
     """A model state variable (compartment)."""
     name: str
-    initial: float
+    initial: float | str          # float, or an expression evaluated at t=0 in $MAIN
     units: str
     source: Source
     # Baseline characterization — set by model-characterizer, confirmed by scientist
@@ -154,7 +166,7 @@ class BaselineIntent(str, Enum):
     unknown      = "unknown"
 
 
-class Param(BaseModel):
+class Param(_Strict):
     """A model parameter with provenance."""
     name: str
     value: float
@@ -171,6 +183,7 @@ class Param(BaseModel):
     derived_from: Optional[list[str]] = None
     variability_note: Optional[str] = None
     entity_evidence: Optional[str] = None   # quoted paper text from model-characterizer
+    note: Optional[str] = None    # free-text caveat, e.g. "held-constant parameter, no ODE"
 
     @field_validator("units")
     @classmethod
@@ -180,7 +193,7 @@ class Param(BaseModel):
         return v
 
 
-class ODE(BaseModel):
+class ODE(_Strict):
     """A single ODE: dState/dt = rhs."""
     state: str
     rhs: str
@@ -195,7 +208,7 @@ class ODE(BaseModel):
         return v
 
 
-class Observable(BaseModel):
+class Observable(_Strict):
     """A model observable (derived quantity)."""
     name: str
     expr: str
@@ -210,7 +223,7 @@ class Observable(BaseModel):
         return v
 
 
-class DosingEntry(BaseModel):
+class DosingEntry(_Strict):
     """A dosing specification."""
     compartment: str
     amt: float
@@ -220,7 +233,7 @@ class DosingEntry(BaseModel):
     source: Source
 
 
-class Gap(BaseModel):
+class Gap(_Strict):
     """A paper-silent item: something the paper omits."""
     field: str
     reason: str
@@ -303,12 +316,66 @@ class ProvenanceSummary(BaseModel):
     round_trip_verified: int = Field(ge=0)
 
 
+class CompartmentKind(str, Enum):
+    """Which prior family supplies a missing volume for this compartment."""
+    pk             = "pk"              # PK volume of distribution (Central, Peripheral)
+    physiological  = "physiological"   # anatomical volume (Blood, Skin, Lymph Node)
+    depot          = "depot"           # amount-only absorption site; no volume
+
+
+class Compartment(_Strict):
+    """A declared compartment.
+
+    `name` is the symbol the model uses to refer to this compartment:
+      - pk / physiological -> the volume-divisor token in ode[].rhs (e.g. `Central`)
+      - depot              -> the dosing-target state name (e.g. `Anifrolumab_SC`)
+
+    `volume_param` REFERENCES a params[] entry; it never holds the value itself,
+    so params[] stays the single source of truth and recall against gold is unchanged.
+    """
+    name: str
+    kind: CompartmentKind
+    volume_param: Optional[str] = None   # None is required for kind == depot
+    units: Optional[str] = None
+    drug: Optional[str] = None
+    source: Optional[Source] = None
+
+    @model_validator(mode="after")
+    def depot_has_no_volume(self):
+        if self.kind is CompartmentKind.depot and self.volume_param is not None:
+            raise ValueError("a depot compartment must have volume_param: null")
+        if self.kind is not CompartmentKind.depot and not self.volume_param:
+            raise ValueError(f"compartment {self.name!r} of kind {self.kind.value} needs volume_param")
+        return self
+
+
+class DerivedIntermediate(_Strict):
+    """An assignment-rule quantity emitted into mrgsolve $MAIN.
+
+    Visible to $ODE, unlike observables[], which are emitted to $TABLE and
+    computed after the solve step.
+    """
+    name: str
+    expr: str
+    units: Optional[str] = None
+    source: Optional[Source] = None
+
+    @field_validator("expr")
+    @classmethod
+    def expr_non_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("derived_intermediates expr must be a non-empty string")
+        return v
+
+
 # --- Top-level model ---
 
 class ModelArtifact(BaseModel):
     """Complete structured model artifact extracted from a QSP paper."""
     meta: Meta
     states: list[State] = Field(default_factory=list)
+    compartments: list[Compartment] = Field(default_factory=list)
+    derived_intermediates: list[DerivedIntermediate] = Field(default_factory=list)
     params: list[Param] = Field(default_factory=list)
     ode: list[ODE] = Field(default_factory=list)
     observables: list[Observable] = Field(default_factory=list)

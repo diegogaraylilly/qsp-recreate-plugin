@@ -1,0 +1,34 @@
+meta:
+  paper_title: Synthetic three-compartment test model
+  doi: 10.0000/synthetic
+  model_name: synthetic_compoundx
+  extraction_date: '2026-07-27'
+  pdf_files: [synthetic.pdf]
+compartments:
+  - {name: Plasma, kind: physiological, volume_param: Volume_Plasma, units: L}
+  - {name: Liver,  kind: physiological, volume_param: Volume_Liver,  units: L}
+  - {name: CompoundX_Gut, kind: depot, volume_param: null, drug: CompoundX}
+params:
+  - {name: Volume_Plasma, value: 3.0,  units: L,   confidence: high, source: {file: synthetic.pdf}}
+  - {name: Volume_Liver,  value: 1.5,  units: L,   confidence: high, source: {file: synthetic.pdf}}
+  - {name: ka,            value: 0.5,  units: 1/h, confidence: high, source: {file: synthetic.pdf}}
+  - {name: CL,            value: 0.2,  units: L/h, confidence: high, source: {file: synthetic.pdf}}
+  - {name: Q,             value: 0.1,  units: L/h, confidence: high, source: {file: synthetic.pdf}}
+states:
+  - {name: CompoundX_Gut,    initial: 0.0, units: nmol, source: {file: synthetic.pdf}}
+  - {name: CompoundX_Plasma, initial: 0.0, units: nmol, source: {file: synthetic.pdf}}
+  - {name: CompoundX_Liver,  initial: 0.0, units: nmol, source: {file: synthetic.pdf}}
+derived_intermediates:
+  - {name: Conc_Plasma, expr: CompoundX_Plasma / Volume_Plasma, units: nmol/L, source: {file: synthetic.pdf}}
+  - {name: Conc_Liver,  expr: CompoundX_Liver / Volume_Liver,   units: nmol/L, source: {file: synthetic.pdf}}
+ode:
+  - {state: CompoundX_Gut,    rhs: '-ka*CompoundX_Gut', latex: '', source: {file: synthetic.pdf}}
+  - {state: CompoundX_Plasma, rhs: 'ka*CompoundX_Gut - CL*Conc_Plasma - Q*Conc_Plasma + Q*Conc_Liver', latex: '', source: {file: synthetic.pdf}}
+  - {state: CompoundX_Liver,  rhs: 'Q*Conc_Plasma - Q*Conc_Liver', latex: '', source: {file: synthetic.pdf}}
+observables:
+  - {name: Loop_A, expr: Loop_B + 1, units: nmol/L, source: {file: synthetic.pdf}}
+  - {name: Loop_B, expr: Loop_A * 2, units: nmol/L, source: {file: synthetic.pdf}}
+dosing:
+  - {compartment: CompoundX_Gut, amt: 100.0, units: nmol, route: PO, schedule: QD x 7, source: {file: synthetic.pdf}}
+gaps: []
+provenance_summary: {total_params: 5, round_trip_verified: 5}

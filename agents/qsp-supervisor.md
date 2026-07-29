@@ -189,6 +189,18 @@ and continue — it is not a blocking error.
 
 ### Stage 2: Planning — completeness verified against index.json
 
+**First: load any scientist-supplied values.**
+```bash
+python tools/scientist_inputs.py --docs-path {docs_path} --json
+```
+- Exit 0 → for every row with `status: confirmed`, the value enters `params[]` with
+  `source: {file: scientist_provided, verbatim_text: <rationale>}` when the artifact is
+  first written. Do NOT dispatch extractors for those symbols — a human already supplied them.
+- Exit 2 → the file is malformed or contradicts itself (e.g. `status: confirmed` with
+  `value: null`). Stop and report the message; do not proceed with an empty input set,
+  which is indistinguishable from "no inputs needed."
+- No file → normal for a paper's first run. Proceed.
+
 Read `{output_dir}/index.json`. Build a dispatch plan:
 - Equations first (they define states)
 - Parameters second (they fill in values)
@@ -312,7 +324,9 @@ If duplicates found → escalate to user immediately (trigger 4).
 Once Stage 4 is complete, dispatch all three simultaneously:
 
 **4.5 — Model characterizer** (runs in parallel with 5 and 6):
-Dispatch **3 independent `model-characterizer` agents in parallel**, each reading the paper independently. After all 3 return, merge by 2/3 consensus: a `steady_state_baseline` or `entity_type` assignment is accepted only if at least 2 of 3 agents proposed the same value. Disagreements are marked `unknown` and included in the scientist confirmation prompt — they are never silently resolved by the supervisor.
+Dispatch **3 independent `model-characterizer` agents in parallel**, each reading the paper independently. After all 3 return, merge by 2/3 consensus: a `steady_state_baseline`, `entity_type`, or compartment `kind` assignment is accepted only if at least 2 of 3 agents proposed the same value. Disagreements are marked `unknown` and included in the scientist confirmation prompt — they are never silently resolved by the supervisor.
+
+**Merge the agreed compartments into the artifact's `compartments[]`.** Each accepted entry carries `name`, `kind` (`pk` | `physiological` | `depot`), `volume_param` (null for a depot), and `drug` where the characterizer supplied one. This section is read by the Stage-7 stub writer to decide which prior family a missing volume belongs to — a PK volume of distribution and an anatomical organ volume are different numbers, and nothing else in the pipeline can tell them apart. A compartment whose `kind` did not reach 2/3 is recorded with `kind: unknown` and surfaced for confirmation; it simply gets no prior suggestion, which is the safe outcome.
 
 Wait for `{output_dir}/characterization_proposals.yaml` from the consensus merge.
 
@@ -344,13 +358,14 @@ Wait for `{output_dir}/characterization_proposals.yaml` from the consensus merge
 4. **After all observables merged: run the observable over-generation guard.**
    Rate/flux-named observables that are referenced by no ODE and no other observable
    and are not plotted are internal intermediates the ODEs already inline — emitting
-   them collapses observable precision. Quarantine them into `gaps[]` (never delete):
+   them collapses observable precision. Move them into `derived_intermediates[]`
+   (never delete) — they are `$MAIN` assignments, not reported gaps.
    ```bash
    python tools/observable_guard.py --artifact {output_dir}/model_artifact.yaml --apply
    ```
-   Record the quarantined names in `extraction_log.md`. A quarantined item is surfaced
-   as a gap for the reviewing scientist, who restores it to `observables` only if the
-   paper actually reports/plots that quantity.
+   Record the quarantined names in `extraction_log.md`. A quarantined item is a
+   `$MAIN` assignment for the reviewing scientist to confirm, who restores it to
+   `observables` only if the paper actually reports/plots that quantity.
 
 **After all three complete:**
 
@@ -517,6 +532,29 @@ before proceeding to Stage 7.
    e. Repeat (a)–(d) for the remaining unresolved symbols until every one is either defined
       from source or recorded as a confirmed source-absent gap. At that point the loop-closure
       gate is satisfied even if `symcheck --artifact` still exits 1 on the residual.
+
+   **After the define-or-escalate loop terminates, record what is still missing.**
+   For every gating residual that ended as a confirmed source-absent gap, append a stub so the
+   next run does not re-ask:
+   ```bash
+   python -c "import sys; sys.path.insert(0,'tools'); import yaml, scientist_inputs as si; \
+   art=yaml.safe_load(open('{output_dir}/model_artifact.yaml')); \
+   si.write_stubs('{docs_path}', RESIDUALS, yaml.safe_load(open('tools/qsp_priors.yaml')), artifact=art)"
+   ```
+   where `RESIDUALS` is `[{'symbol': <the UNRESOLVED token verbatim>, 'context': '<the ode[].state it appears in>'}, ...]`.
+
+   **Do not hand-write a `kind`.** Passing `artifact=art` lets the stub writer resolve each
+   symbol's compartment kind from `compartments[]`, which the model-characterizer populated by
+   2/3 consensus in Stage 4.5. That is a judgment about the paper, not something to type here.
+   A symbol with no matching compartment simply gets `status: needed` and no suggested value —
+   the correct outcome, since a wrong prior is worse than none. Include an explicit `'kind'` in a
+   residual only to override a compartment you know was mis-characterized, and say so in
+   `extraction_log.md` when you do.
+
+   Report the added rows to the user and tell them the file path. A `status: proposed` row
+   carries a prior-suggested value that still needs their sign-off; a `status: needed` row has
+   none. **You never write a value — only a stub.** Changing `proposed` to `confirmed` is the
+   scientist's action, not yours.
 
    **State plainly in the extraction log:** the loop-closure gate is satisfied when every
    unresolved symbol has been either (a) defined from source (re-run symcheck to confirm it
@@ -894,6 +932,35 @@ You can:
 Wait for the user's response before continuing. If they confirm, proceed to Stage P2-4.
 
 ### Stage P2-1: Build mrgsolve model
+
+**Before dispatching the builder, run the build-visibility gate:**
+```bash
+python tools/build_check.py --artifact {output_dir}/model_artifact.yaml \
+    --write-order {output_dir}/build_order.json
+```
+On exit 0, pass the emitted order to the builder — dispatch `mrgsolve-builder` with
+`--order-file {output_dir}/build_order.json` added to its `build_model.R` invocation.
+Without it the builder falls back to artifact order, which can emit a C++
+use-before-declaration.
+- **Exit 0** → proceed to dispatch `mrgsolve-builder`.
+- **Exit 1** → do NOT dispatch the builder. Each printed line is
+  `<KIND>\t<symbol>\t<context>`. Run the Stage-7 define-or-escalate loop on each
+  named symbol (same 2-attempt cap, same fan-out rule — never self-define), then
+  re-run this gate.
+- **Exit 2** → load failure. Repair the artifact/environment; do not treat as clean.
+
+`PROMOTED_TO_MAIN\t<name>` lines are informational, not failures: an observable an
+`ode[].rhs` references was moved into `$MAIN`, because `$TABLE` runs after the solve
+step and so is invisible to `$ODE`. Record each in `extraction_log.md`.
+
+**Promotion is the normal, expected path — a high count is not a defect and does not
+mean extractors are misbehaving.** Whether an item belongs in `$MAIN` or `$TABLE`
+depends on whether *any* ODE references it, which is a whole-artifact question. An
+extractor sees one source region and no ODEs, and is explicitly instructed to keep the
+source's own name for a derived observable, so it cannot make this call — `build_check`
+is the only thing that can. A populated `derived_intermediates[]` is therefore an
+optional shortcut, not the goal state: on Hurez, 0 are declared and 9 are promoted, and
+that is correct. Do not "fix" it by asking an extractor to classify them.
 
 Dispatch `mrgsolve-builder` agent:
 ```
