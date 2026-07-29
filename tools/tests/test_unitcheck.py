@@ -5,6 +5,13 @@ from pathlib import Path
 
 import pytest
 
+import pathlib
+# Repo root derived from this file. Was a hardcoded Linux path from a
+# different machine, so every CLI test raised NotADirectoryError and had
+# never run on this host -- which is how `unitcheck --artifact` stayed
+# broken for months with a green-looking suite.
+PLUGIN_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
+
 from tools.unitcheck import check_ode_units, check_artifact_units, check_hill_units, check_params_no_duplicates, check_biological_ic_zero, check_observable_units
 
 
@@ -111,7 +118,7 @@ class TestCLI:
             ],
             capture_output=True,
             text=True,
-            cwd="/home/l140197/skillRL/qsp-recreate-plugin",
+            cwd=PLUGIN_ROOT,
         )
         assert result.returncode == 0
         assert "PASS" in result.stdout

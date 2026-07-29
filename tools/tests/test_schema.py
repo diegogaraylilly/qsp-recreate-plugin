@@ -1,6 +1,13 @@
 """Tests for schema.py — pydantic models for model_artifact.yaml."""
 import pytest
 import yaml
+
+import pathlib
+# Repo root derived from this file. Was a hardcoded Linux path from a
+# different machine, so every CLI test raised NotADirectoryError and had
+# never run on this host -- which is how `unitcheck --artifact` stayed
+# broken for months with a green-looking suite.
+PLUGIN_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
 from pathlib import Path
 
 from tools.schema import (
@@ -186,7 +193,7 @@ class TestCLI:
             [sys.executable, "-m", "tools.schema", "--validate", str(f)],
             capture_output=True,
             text=True,
-            cwd="/home/l140197/skillRL/qsp-recreate-plugin",
+            cwd=PLUGIN_ROOT,
         )
         assert result.returncode == 0
         assert "VALID" in result.stdout
@@ -200,7 +207,7 @@ class TestCLI:
             [sys.executable, "-m", "tools.schema", "--validate", str(f)],
             capture_output=True,
             text=True,
-            cwd="/home/l140197/skillRL/qsp-recreate-plugin",
+            cwd=PLUGIN_ROOT,
         )
         assert result.returncode == 1
         assert "INVALID" in result.stdout or "Error" in result.stderr or result.returncode == 1

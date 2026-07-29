@@ -9,6 +9,13 @@ import pytest
 import os
 import pathlib
 
+import pathlib
+# Repo root derived from this file. Was a hardcoded Linux path from a
+# different machine, so every CLI test raised NotADirectoryError and had
+# never run on this host -- which is how `unitcheck --artifact` stayed
+# broken for months with a green-looking suite.
+PLUGIN_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
+
 PY = sys.executable
 TOOL = str(Path(__file__).resolve().parents[2] / "tools" / "xlsx_verify.py")
 
@@ -44,7 +51,7 @@ def _run(args: list[str], cwd: str) -> subprocess.CompletedProcess:
     )
 
 
-PLUGIN_DIR = "/home/l140197/skillRL/qsp-recreate-plugin"
+PLUGIN_DIR = PLUGIN_ROOT
 
 
 class TestXlsxVerify:
