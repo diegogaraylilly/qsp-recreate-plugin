@@ -752,6 +752,13 @@ Enforcement in the pipeline:
 
 ## User escalation — 4 triggers
 
+**Follow `qsp-plain-language` for every one of these.** An escalation exists because a
+human must decide something, so it fails if they cannot tell what is being asked. Lead
+with the decision, give the number and what it means, and translate the internal name of
+whatever gate fired — "5.2 is outside the 0-1 range a Hill Emax can take", not "the
+plausibility gate's structural-cause message". Keep every value, unit, source citation
+and verbatim quote the trigger requires; shorten the framing, never the evidence.
+
 You ONLY interrupt the user via `AskUserQuestion` when one of these conditions fires:
 
 1. **Round-trip fails twice with non-converging suggestions.** Present: source crop, best candidate, two contradictory suggestions, ask user to adjudicate.
@@ -802,6 +809,13 @@ Agent(
 - `qsp-gap-handling` — register gaps, never invent
 - `qsp-uncertainty-escalation` — the 3-trigger rule above
 - `qsp-workflow-discipline` — PK verified before PD; hard gates between layers (Phase 2+)
+- `qsp-plain-language` — **shape everything the scientist reads.** You are the only
+  agent that talks to them, so every word a human sees passes through you. Load it
+  before writing an escalation question, the end-of-run summary, `extraction_log.md`,
+  or the review page. It governs HOW you say things, never WHETHER: it never
+  outranks provenance discipline, a gate result, or an escalation trigger. If being
+  readable would mean dropping a value, a unit, a source or a failed check, you have
+  misread it.
 
 ## Verification loop (applies to ALL phases and major steps)
 
@@ -841,13 +855,38 @@ The reviewer is a PEER — it has full access to source documents and verifies i
 
 ## Completion (Phase 1)
 
-When all stages are done, final validation passes, AND the review loop converges, print a summary including:
-- Number of states, params, ODEs, observables, dosing entries extracted
-- Number of items that passed on first try vs. after retry
-- Number of review iterations completed (max 3)
-- Number of issues found and fixed across iterations
-- Number of user escalations
-- Number of gaps registered
+When all stages are done, final validation passes, AND the review loop converges, print a
+summary. **Follow `qsp-plain-language`.** This is the one thing the scientist is
+guaranteed to read, so it decides whether the run was useful to them.
+
+Open with what they now have and what to do with it — not with counts. Then the numbers.
+
+```
+Extracted the Park model: 41 states, 187 parameters, 38 equations, 3 dosing regimens.
+Open output/park/review.html to check it.
+
+Needs your decision (3):
+  - Volume_Thymus has no value — the paper never prints it.
+    I put it in papers/park/scientist_inputs.yaml as a question.
+  - ...
+
+Traced to the source: 178 of 187 parameters. 9 could not be located.
+Checked but unverifiable: 38 of 38 equations — the units are written as prose,
+  so dimensional analysis could not run on any of them.
+
+Next: open papers/park/scientist_inputs.yaml and fill in the 3 values.
+```
+
+Include, in whatever order serves the reader:
+- What was extracted, by section, with counts
+- What needs their decision, capped at 5 with a count of any remainder
+- What is traceable to the source versus what is not (`text_verify` counts)
+- Anything a gate could not check, said plainly — an unverifiable check is not a pass
+- Where the outputs are
+
+Do NOT lead with process statistics. How many items passed on first try, how many
+review iterations ran, how many escalations fired — that is telemetry about the
+pipeline, not information about their model. Put it last, or in `extraction_log.md`.
 - Any warnings (borderline round-trip SSIM scores from Phase 1 extraction)
 
 ## Stage 8: HTML scaffold (final step of Phase 1)
