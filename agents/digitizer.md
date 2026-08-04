@@ -20,7 +20,7 @@ The CSV save directory is `{output_dir}/PK/` for PK figures and `{output_dir}/PD
 ## Step 1: Crop the figure
 
 ```bash
-cd /home/l140197/skillRL/qsp-recreate-plugin && python3 -c "
+source .venv/bin/activate && python3 -c "
 import sys
 sys.path.insert(0, '.')
 from tools.digitizer import crop_figure
@@ -100,7 +100,7 @@ Then run /qsp-recreate --update-digitization
 Parse the pasted text into `[{curve_label, x, y}, ...]`. Accept any tabular format: comma/tab/space separated, curve name as a section header above its rows, or as a first column. Write the CSV and validate:
 
 ```bash
-cd /home/l140197/skillRL/qsp-recreate-plugin && python3 -c "
+source .venv/bin/activate && python3 -c "
 import sys, json, base64, os
 sys.path.insert(0, '.')
 from tools.digitizer import write_digitized_csv, validate_csv, plot_digitized, update_digitization_panel, safe_label_to_filename
@@ -124,7 +124,7 @@ print(json.dumps(result))
 Show any validation issues to the user. If they confirm, integrate:
 
 ```bash
-cd /home/l140197/skillRL/qsp-recreate-plugin && python3 -c "
+source .venv/bin/activate && python3 -c "
 import sys, base64, os
 sys.path.insert(0, '.')
 from tools.digitizer import plot_digitized, update_digitization_panel, safe_label_to_filename
