@@ -96,7 +96,7 @@ For every param whose source was confirmed:
 
 For PDFs:
 ```bash
-source /home/l140197/skillRL/.venv/bin/activate
+source .venv/bin/activate
 python3 -c "
 import fitz
 doc = fitz.open('PATH')
@@ -108,7 +108,7 @@ for i, page in enumerate(doc):
 
 For DOCX:
 ```bash
-source /home/l140197/skillRL/.venv/bin/activate
+source .venv/bin/activate
 python3 -c "
 from docx import Document
 doc = Document('PATH')

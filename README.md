@@ -33,9 +33,13 @@ On the first run, the plugin downloads two models it uses to read PDFs and equat
 
 ## Install
 
+The agents shell out to a `.venv` at the plugin root by relative path, so create the virtualenv there — anywhere else, and the agents won't find it.
+
 ```bash
 git clone <repo-url>
 cd qsp-recreate-plugin
+python3 -m venv .venv          # needs Python 3.10+; check with `python3 --version`
+source .venv/bin/activate
 pip install -r requirements.txt
 claude plugin install ./
 ```
@@ -99,6 +103,10 @@ python -c "from pix2tex.cli import LatexOCR; LatexOCR()"
 **Claude Code doesn't see the plugin.** Run `claude plugin install ./` from inside the `qsp-recreate-plugin/` folder, then check with `claude plugin list`.
 
 ## Changelog
+
+### 0.3.3 (unreleased)
+- Agent instructions no longer hardcode an absolute path to the `.venv` — they use a path relative to the plugin root, where the agents' Bash tool already starts. Fixes agents failing after the plugin is cloned somewhere other than its original install path.
+- `README.md` install steps now create the `.venv` explicitly, since the agents depend on it existing at the plugin root.
 
 ### 0.3.0 (2026-06-24)
 - The PDF indexer writes each page as it finishes instead of holding them all in memory, which fixes timeouts on long papers.
