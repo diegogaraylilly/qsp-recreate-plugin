@@ -6,8 +6,10 @@ pyyaml>=6.0
 pymupdf>=1.23
 marker-pdf>=0.3
 
-# DOCX parsing (supplementary materials)
-python-docx>=1.1
+# DOCX parsing (supplementary materials) -- requires the `pandoc` system
+# binary (not a pip package; see README Requirements). python-docx is not
+# used for DOCX content: it returns an empty string for any cell/paragraph
+# containing an embedded equation (OMML), which silently drops equations.
 
 # XLSX parsing (supplementary materials)
 openpyxl>=3.1

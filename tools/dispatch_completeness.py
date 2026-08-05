@@ -1,7 +1,7 @@
 """Dispatch-completeness gate: catch an extractor-owned section that is empty
 while the RAW source documents clearly contain that class's content.
 
-Scans the raw inputs (PDF via fitz, DOCX via python-docx, XLSX via openpyxl),
+Scans the raw inputs (PDF via fitz, DOCX via pandoc, XLSX via openpyxl),
 never index.json (which varies run-to-run). If a covered class's artifact section
 is empty but the source signal meets threshold, the class was silently dropped.
 
@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Generic pharmacology vocabulary — NO paper-specific values.
 DOSING_SIGNALS = {
@@ -64,12 +67,16 @@ def extract_file_text(path: Path) -> str:
         finally:
             doc.close()
     if suf == ".docx":
-        from docx import Document
-        d = Document(str(path))
-        parts = [p.text for p in d.paragraphs]
-        for tbl in d.tables:
-            for row in tbl.rows:
-                parts.append(" ".join(c.text for c in row.cells))
+        # Uses tools._docx_pandoc, not python-docx directly -- python-docx's
+        # `.text` returns an empty string for any cell/paragraph containing
+        # an embedded equation, silently dropping signal instead of erroring.
+        import _docx_pandoc
+
+        tables, prose = _docx_pandoc.extract_docx(path)
+        parts = [prose] if prose else []
+        for rows in tables:
+            for row in rows:
+                parts.append(" ".join(row))
         return "\n".join(parts)
     if suf in (".xlsx", ".xls"):
         import openpyxl

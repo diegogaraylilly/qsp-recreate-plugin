@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Optional
 
 import fitz  # pymupdf
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def _extract_tables_from_page(page) -> list[dict]:
@@ -194,27 +197,18 @@ def _extract_with_marker(pdf_path: str) -> list[dict]:
 def _extract_from_docx(docx_path: str) -> list[dict]:
     """Extract text from a .docx file, treating it as a single-page document.
 
-    Tables are extracted as tab-separated text to preserve structure.
+    Tables are extracted as tab-separated text to preserve structure. Uses
+    `tools._docx_pandoc`, not `python-docx` directly -- see that module's
+    docstring: `python-docx`'s `.text` returns an empty string for any cell
+    or paragraph containing an embedded equation (docx OMML), which silently
+    drops equation content instead of raising an error.
     """
-    try:
-        from docx import Document
-    except ImportError:
-        raise ImportError("python-docx is required for .docx files: pip install python-docx")
+    import _docx_pandoc
 
-    doc = Document(docx_path)
-    text_parts = []
-
-    for para in doc.paragraphs:
-        if para.text.strip():
-            text_parts.append(para.text)
-
-    # Extract tables as tab-separated text
-    for table in doc.tables:
-        rows_text = []
-        for row in table.rows:
-            cells = [cell.text.strip() for cell in row.cells]
-            rows_text.append("\t".join(cells))
-        text_parts.append("\n".join(rows_text))
+    tables, prose = _docx_pandoc.extract_docx(Path(docx_path))
+    text_parts = [prose] if prose else []
+    for rows in tables:
+        text_parts.append("\n".join("\t".join(row) for row in rows))
 
     full_text = "\n".join(text_parts)
 

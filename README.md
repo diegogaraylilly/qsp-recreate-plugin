@@ -27,7 +27,11 @@ Every value carries a pointer to where it came from in the source, so you can ve
 
 - Python 3.10 or newer
 - Claude Code (latest)
-- No other system tools are required to run the core pipeline. `tectonic` is optional and only used as a fallback for rendering complex equations.
+- `pandoc` (required) — parses DOCX supplement equations (OMML) into LaTeX.
+  Install with `sudo apt install pandoc` (Debian/Ubuntu) or `brew install pandoc`
+  (macOS). Without it, `prepare_inputs.py` exits with a clear error before
+  touching any DOCX file — it does not silently drop equation content.
+- `tectonic` is optional and only used as a fallback for rendering complex equations.
 
 On the first run, the plugin downloads two models it uses to read PDFs and equations (about 3 GB total): Marker (PDF parsing) and pix2tex (equation OCR). Make sure you have the disk space and a network connection the first time.
 
