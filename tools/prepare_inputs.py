@@ -39,6 +39,11 @@ import os
 import pathlib
 import sys
 
+# Invoked as `python tools/prepare_inputs.py`, which puts tools/ (not the
+# plugin root) at sys.path[0] -- so `from tools import X` fails even when run
+# from the plugin root. Same convention as text_verify.py/scientist_inputs.py.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 CHUNK_SIZE = 25
 
 
@@ -80,25 +85,23 @@ def prepare_xlsx(path: pathlib.Path, out_dir: pathlib.Path) -> list[str]:
 
 
 def prepare_docx(path: pathlib.Path, out_dir: pathlib.Path) -> list[str]:
-    """Tables -> the XLSX row shape; prose -> a .txt the indexer can Read."""
-    import docx
+    """Tables -> the XLSX row shape; prose -> a .txt the indexer can Read.
+
+    Uses `tools._docx_pandoc` (pandoc's JSON AST), not `python-docx` -- see
+    that module's docstring for why: `python-docx` returns an empty string
+    for any table cell or paragraph that contains an embedded equation.
+    """
+    import _docx_pandoc
 
     written = []
-    d = docx.Document(str(path))
+    tables, prose = _docx_pandoc.extract_docx(path)
 
-    for n, table in enumerate(d.tables, start=1):
-        rows = []
-        for r in table.rows:
-            cells = [c.text.strip() for c in r.cells]
-            if any(cells):
-                rows.append(cells)
-        if rows:
-            written += _write_region(out_dir, path.name, f"table{n}", rows)
+    for n, rows in enumerate(tables, start=1):
+        written += _write_region(out_dir, path.name, f"table{n}", rows)
 
-    prose = [p.text.strip() for p in d.paragraphs if p.text.strip()]
     if prose:
         txt = out_dir / f"{path.name}__prose.txt"
-        txt.write_text("\n".join(prose), encoding="utf-8")
+        txt.write_text(prose, encoding="utf-8")
         written.append(str(txt))
     return written
 
@@ -128,9 +131,16 @@ def prepare(docs_path: str, output_dir: str) -> dict:
 
     # Recursive: gadkar keeps its supplements in two nested folders, which the
     # previous os.listdir-based version silently skipped.
-    for path in sorted(docs.rglob("*")):
-        if not path.is_file() or _is_junk(path):
-            continue
+    all_paths = [p for p in sorted(docs.rglob("*")) if p.is_file() and not _is_junk(p)]
+
+    # Fail fast if any .docx is present and pandoc is missing -- a missing
+    # binary should stop the run before converting anything, not surface as
+    # a per-file "failed" entry that looks identical to a corrupt document.
+    if any(p.suffix.lower() == ".docx" for p in all_paths):
+        import _docx_pandoc
+        _docx_pandoc.require_pandoc()
+
+    for path in all_paths:
         suf = path.suffix.lower()
         try:
             if suf == ".pdf":

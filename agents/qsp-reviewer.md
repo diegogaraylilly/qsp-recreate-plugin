@@ -110,13 +110,19 @@ For DOCX:
 ```bash
 source .venv/bin/activate
 python3 -c "
-from docx import Document
-doc = Document('PATH')
-for para in doc.paragraphs:
-    if para.text.strip(): print(para.text)
-for table in doc.tables:
+import sys, os
+sys.path.insert(0, 'tools')
+import _docx_pandoc
+tables, prose = _docx_pandoc.extract_docx('PATH')
+print(prose)
+for rows in tables:
     print('--- TABLE ---')
-    for row in table.rows:
-        print('\t'.join(cell.text.strip() for cell in row.cells))
+    for row in rows:
+        print('\t'.join(row))
 "
 ```
+**Do not use `python-docx`'s `.text` on tables/paragraphs** — it returns an
+empty string for any cell/paragraph containing an embedded equation (docx
+OMML), so an equation silently reads as blank instead of erroring. This is
+exactly the failure class this review step exists to catch, so reading DOCX
+sources the same broken way would blind the review to it.
